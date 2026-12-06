@@ -17,19 +17,30 @@ func _process(delta: float) -> void:
 			queue_free()
 		return
 
+	# Keep the previous and current positions so fast arrows cannot skip over a target between frames.
+	var previous_position := global_position
+	var previous_height := height
 	global_position += velocity * delta
 	height += vertical_velocity * delta
 	vertical_velocity -= gravity * delta
 
-	# Collision is tested in ground coordinates, while height controls whether the arrow is above the target.
+	var segment := global_position - previous_position
+	var segment_length_squared := segment.length_squared()
 	for enemy in get_tree().get_nodes_in_group("enemies"):
 		if not is_instance_valid(enemy):
 			continue
-		if global_position.distance_to(enemy.global_position) <= 14.0 and height >= -1.0 and height <= 43.0:
+		var closest_t := 0.0
+		if segment_length_squared > 0.001:
+			closest_t = clampf((enemy.global_position - previous_position).dot(segment) / segment_length_squared, 0.0, 1.0)
+		var closest_point := previous_position + segment * closest_t
+		var impact_height := lerpf(previous_height, height, closest_t)
+		if closest_point.distance_to(enemy.global_position) <= 16.0 and impact_height >= -1.0 and impact_height <= 43.0:
 			enemy.take_damage(damage)
+			global_position = closest_point
+			height = impact_height
 			stuck = true
 			velocity = Vector2.ZERO
-			height = 0.0
+			vertical_velocity = 0.0
 			fade_time = 0.65
 			break
 
