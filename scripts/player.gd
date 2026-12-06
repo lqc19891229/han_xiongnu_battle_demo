@@ -4,7 +4,7 @@ const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
 
 @export var move_speed: float = 225.0
 @export var gallop_speed: float = 335.0
-@export var max_charge_time: float = 1.15
+@export var max_charge_time: float = 0.7
 
 var move_dir: Vector2 = Vector2.RIGHT
 var aim_dir: Vector2 = Vector2.LEFT
@@ -57,7 +57,7 @@ func handle_battle_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
-			if arrows > 0 and cooldown <= 0.0 and reload_cooldown <= 0.0:
+			if arrows > 0 and cooldown <= 0.0 and reload_cooldown <= 0.0 and not is_drawing:
 				is_drawing = true
 				charge_time = 0.0
 		else:
