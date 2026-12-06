@@ -64,6 +64,8 @@ func _build_hud() -> void:
 	add_child(hud_layer)
 	var root := Control.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# This root is only a visual HUD container. It must not consume world mouse input.
+	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
 
 	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(310, 104))
@@ -87,6 +89,7 @@ func _build_hud() -> void:
 	result_label.add_theme_color_override("font_color", Color("#fff0cf"))
 	result_label.add_theme_color_override("font_outline_color", Color("#2b2118"))
 	result_label.add_theme_constant_override("outline_size", 5)
+	result_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(result_label)
 	result_label.text = ""
 
@@ -94,6 +97,8 @@ func _make_panel(parent: Control, pos: Vector2, size: Vector2) -> PanelContainer
 	var panel := PanelContainer.new()
 	panel.position = pos
 	panel.custom_minimum_size = size
+	# HUD panels are decorative; let clicks pass through to the battlefield.
+	panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color(0.10, 0.085, 0.065, 0.88)
 	style.border_color = Color(0.68, 0.52, 0.30, 0.95)
@@ -115,6 +120,7 @@ func _make_label(parent: Control, value: String, font_size: int) -> Label:
 	label.add_theme_color_override("font_shadow_color", Color(0, 0, 0, 0.7))
 	label.add_theme_constant_override("shadow_offset_x", 1)
 	label.add_theme_constant_override("shadow_offset_y", 1)
+	label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	parent.add_child(label)
 	return label
 
