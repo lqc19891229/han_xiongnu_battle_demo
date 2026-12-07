@@ -45,15 +45,15 @@ func _spawn_player() -> void:
 func _spawn_enemies() -> void:
 	for i in range(29):
 		var kind := "infantry" if i < 10 else ("spearman" if i < 15 else ("archer" if i < 20 else ("crossbow" if i < 25 else "cavalry")))
-		_spawn_unit(0, kind, i, Vector2(-460 - float(i / 10) * 42.0, float(i % 10 - 5) * 42.0))
+		_spawn_unit(0, kind, i, Vector2(-460 - floorf(float(i) / 10.0) * 42.0, float(i % 10 - 5) * 42.0))
 	for i in range(30):
 		var kind := "cavalry" if i < 15 else "horse_archer"
-		_spawn_unit(1, kind, i, Vector2(430 + float(i / 10) * 45.0, float(i % 10 - 5) * 42.0))
+		_spawn_unit(1, kind, i, Vector2(430 + floorf(float(i) / 10.0) * 45.0, float(i % 10 - 5) * 42.0))
 
 func _spawn_unit(team: int, kind: String, index: int, pos: Vector2) -> void:
-	var unit = ENEMY_SCRIPT.new()
+	var unit: Variant = ENEMY_SCRIPT.new()
 	unit.name = "Unit_%d_%02d" % [team, index]
-	unit.configure(team, kind, player, Vector2(-65.0 - float(index / 8) * 35.0, float(index % 8) * 35.0 - 120.0))
+	unit.configure(team, kind, player, Vector2(-65.0 - floorf(float(index) / 8.0) * 35.0, float(index % 8) * 35.0 - 120.0))
 	unit.position = pos
 	add_child(unit)
 
@@ -69,7 +69,7 @@ func _issue_order(order: String) -> void:
 	command_text = order.capitalize()
 	for unit in get_tree().get_nodes_in_group("battle_units"):
 		if unit != player and unit.get("faction_id") == 0 and _matches_group(unit):
-			unit.call("set_order", order)
+			unit.call("set_order", order, get_global_mouse_position())
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -91,7 +91,7 @@ func _build_hud() -> void:
 	weapon_label = _make_label(weapon_panel, "Composite Bow\nArrows: 40 / 40\nDraw: 0%", 16)
 
 	var help_panel := _make_panel(root, Vector2(330, 585), Vector2(625, 112))
-	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Hold-release bow\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F3 Hold  F4 Charge  F6 Retreat", 14)
+	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Hold-release bow\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
 
 	result_label = Label.new()
 	result_label.position = Vector2(430, 275)
@@ -150,8 +150,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_3: selected_group = 2
 			KEY_4: selected_group = 3
 			KEY_F1: _issue_order("follow")
+			KEY_F2: _issue_order("move")
 			KEY_F3: _issue_order("hold")
 			KEY_F4: _issue_order("charge")
+			KEY_F5: _issue_order("harass")
 			KEY_F6: _issue_order("retreat")
 	if not battle_finished and is_instance_valid(player):
 		player.handle_battle_input(event)
@@ -177,6 +179,7 @@ func _process(_delta: float) -> void:
 		player.is_drawing = false
 		player.attack_windup = 0.0
 		player.set_physics_process(false)
+		player.queue_redraw()
 		for arrow in get_tree().get_nodes_in_group("battle_projectiles"):
 			arrow.queue_free()
 		result_label.text = "VICTORY\nPress F5 to restart" if enemies == 0 and player.health > 0.0 else "DEFEAT\nPress F5 to restart"
