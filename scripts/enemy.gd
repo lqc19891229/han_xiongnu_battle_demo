@@ -1,59 +1,122 @@
-extends Node2D
-
-var target
-var is_cavalry: bool = true
-var body_color: Color = Color("#8d5637")
-var trim_color: Color = Color("#d4a56b")
-var health: float = 55.0
-var max_health: float = 55.0
-var speed: float = 78.0
+extends "res://scripts/battle_unit.gd"
+const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
+var leader: Node2D
+var target: Node2D
+var is_cavalry: bool = false
+var body_color: Color
+var trim_color: Color = Color("#d6b28a")
+var speed: float = 95.0
 var attack_timer: float = 0.0
-var facing: Vector2 = Vector2.LEFT
-var hit_flash: float = 0.0
+var decision_timer: float = 0.0
+var facing: Vector2 = Vector2.RIGHT
+var attack_flash: float = 0.0
+var order: String = "charge"
+var slot: Vector2
+var hold_position: Vector2
+var disengage: float = 0.0
+var orbit_sign: float = 1.0
 
-func configure(follow_target: Node2D, cavalry: bool, main_color: Color, accent_color: Color) -> void:
-	target = follow_target
-	is_cavalry = cavalry
-	body_color = main_color
-	trim_color = accent_color
-	if is_cavalry:
-		health = 68.0
-		max_health = 68.0
-		speed = 88.0
-	else:
-		health = 82.0
-		max_health = 82.0
-		speed = 54.0
+func configure(team: int, kind: String, commander: Node2D, formation_slot: Vector2) -> void:
+	faction_id = team
+	troop_type = kind
+	leader = commander
+	slot = formation_slot
+	is_cavalry = kind == "cavalry" or kind == "horse_archer"
+	body_color = Color("#527eaa") if team == 0 else Color("#a6533c")
+	max_health = 75.0 if is_cavalry else 85.0
+	health = max_health
+	speed = 175.0 if is_cavalry else 85.0
+	orbit_sign = 1.0 if formation_slot.y >= 0.0 else -1.0
+	attack_timer = randf_range(0.1, 0.8)
+	decision_timer = randf_range(0.0, 0.2)
 
-func _ready() -> void:
-	add_to_group("enemies")
+func set_order(value: String) -> void:
+	order = value
+	hold_position = global_position
+	disengage = 0.0
 
-func _process(delta: float) -> void:
-	if target == null or not is_instance_valid(target) or target.health <= 0.0:
+func _physics_process(delta: float) -> void:
+	if not is_alive():
 		return
-	var to_target = target.global_position - global_position
-	var distance = to_target.length()
-	if distance > 28.0:
-		facing = to_target.normalized()
-		var move_speed := speed
-		if is_cavalry and distance > 180.0:
-			move_speed *= 1.22
-		global_position += facing * move_speed * delta
-	else:
-		attack_timer -= delta
-		if attack_timer <= 0.0:
-			attack_timer = 1.25 if is_cavalry else 1.55
-			target.take_damage(5.0 if is_cavalry else 7.0)
+	var battle := get_parent()
+	if battle.get("battle_finished"):
+		velocity = Vector2.ZERO
+		return
+	attack_timer = maxf(0.0, attack_timer - delta)
+	attack_flash = maxf(0.0, attack_flash - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
+	decision_timer -= delta
+	disengage = maxf(0.0, disengage - delta)
+	if decision_timer <= 0.0 or not is_instance_valid(target) or not target.call("is_alive"):
+		decision_timer = 0.22
+		target = _nearest_enemy()
+	var desired := Vector2.ZERO
+	var ranged := troop_type in ["archer", "crossbow", "horse_archer"]
+	var attack_range := 280.0 if ranged else (48.0 if troop_type == "spearman" or is_cavalry else 34.0)
+	var anchor := hold_position
+	var constrained := order == "hold" or order == "follow"
+	if order == "follow" and is_instance_valid(leader):
+		anchor = leader.global_position + slot
+	if order == "retreat":
+		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
+	elif constrained and global_position.distance_to(anchor) > 42.0:
+		desired = global_position.direction_to(anchor)
+	elif is_instance_valid(target):
+		var offset := target.global_position - global_position
+		var distance := offset.length()
+		var toward := offset.normalized()
+		if distance <= attack_range and attack_timer <= 0.0:
+			_attack(target, ranged)
+			if troop_type == "cavalry" and not constrained:
+				disengage = 0.65
+		if not constrained:
+			if troop_type == "horse_archer":
+				desired = toward.orthogonal() * orbit_sign
+				desired += toward * clampf((distance - 220.0) / 75.0, -1.0, 1.0)
+			elif disengage > 0.0:
+				desired = facing
+			elif ranged and distance < 120.0:
+				desired = -toward
+			elif distance > attack_range * 0.85:
+				desired = toward
+		if desired.length_squared() < 0.01:
+			facing = toward
+	var steer := (desired + separation() * 0.85).limit_length(1.0)
+	velocity = velocity.move_toward(steer * speed, (340.0 if is_cavalry else 650.0) * delta)
+	if velocity.length() > 8.0:
+		facing = velocity.normalized()
+	move_and_slide()
+	clamp_to_field()
 	queue_redraw()
 
-func take_damage(amount: float) -> void:
-	health -= amount
-	hit_flash = 0.12
-	if health <= 0.0:
-		queue_free()
+func _nearest_enemy() -> Node2D:
+	var nearest: Node2D = null
+	var best := INF
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if not is_hostile(unit):
+			continue
+		var distance := global_position.distance_squared_to((unit as Node2D).global_position)
+		if distance < best:
+			best = distance
+			nearest = unit as Node2D
+	return nearest
+
+func _attack(victim: Node2D, ranged: bool) -> void:
+	attack_flash = 0.17
+	if ranged:
+		var shot_direction := global_position.direction_to(victim.global_position)
+		var start := global_position + shot_direction * 12.0
+		var aim := victim.global_position + (victim as CharacterBody2D).velocity * (start.distance_to(victim.global_position) / 850.0)
+		var arrow_direction := start.direction_to(aim)
+		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
+		var arrow = ARROW_SCRIPT.new()
+		arrow.configure(start, finish, 850.0, 19.0 if troop_type == "crossbow" else 13.0, arrow_direction, faction_id)
+		get_parent().add_child(arrow)
+		arrow.global_position = start
+		attack_timer = 2.2 if troop_type == "crossbow" else randf_range(1.1, 1.5)
 	else:
-		queue_redraw()
+		victim.call("take_damage", 13.0 if troop_type == "cavalry" else 9.0)
+		attack_timer = randf_range(0.85, 1.25)
 
 func _draw() -> void:
 	# Ground shadow.
@@ -78,6 +141,11 @@ func _draw() -> void:
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	var bar_width := 25.0
 	draw_rect(Rect2(-bar_width / 2.0, -25.0, bar_width, 3.0), Color(0.12, 0.08, 0.06, 0.85), true)
-	draw_rect(Rect2(-bar_width / 2.0, -25.0, bar_width * clampf(health / max_health, 0.0, 1.0), 3.0), Color("#c85a43"), true)
+	draw_rect(Rect2(-bar_width / 2.0, -25.0, bar_width * clampf(health / max_health, 0.0, 1.0), 3.0), body_color, true)
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 14.0, Color(1.0, 0.85, 0.72, 0.35))
+
+	if attack_flash > 0.0:
+		draw_arc(Vector2.ZERO, 20.0, facing.angle() - 0.5, facing.angle() + 0.5, 12, Color("#f3d8a4"), 2.0)
+	if troop_type in ["archer", "crossbow", "horse_archer"]:
+		draw_arc(Vector2(12, 0), 7.0, -1.1, 1.1, 12, trim_color, 2.0)
