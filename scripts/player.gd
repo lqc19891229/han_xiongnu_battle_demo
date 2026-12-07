@@ -5,6 +5,8 @@ const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
 @export var move_speed: float = 225.0
 @export var gallop_speed: float = 335.0
 @export var max_charge_time: float = 0.7
+@export var min_shot_range: float = 300.0
+@export var max_shot_range: float = 650.0
 
 var move_dir: Vector2 = Vector2.RIGHT
 var aim_dir: Vector2 = Vector2.LEFT
@@ -71,18 +73,32 @@ func handle_battle_input(event: InputEvent) -> void:
 			charge_time = 0.0
 	queue_redraw()
 
+func _shot_power() -> float:
+	return clampf(charge_time / maxf(max_charge_time, 0.01), 0.18, 1.0)
+
+func _shot_origin() -> Vector2:
+	return global_position + aim_dir * 22.0
+
+func _shot_endpoint() -> Vector2:
+	var origin := _shot_origin()
+	var distance := (get_global_mouse_position() - origin).dot(aim_dir)
+	return origin + aim_dir * clampf(distance, 0.0, lerpf(min_shot_range, max_shot_range, _shot_power()))
+
 func _fire_arrow() -> void:
 	is_drawing = false
 	if arrows <= 0:
 		charge_time = 0.0
 		return
-	var power := clampf(charge_time / max_charge_time, 0.18, 1.0)
+	var mouse_vector := get_global_mouse_position() - global_position
+	if mouse_vector.length() > 4.0:
+		aim_dir = mouse_vector.normalized()
+	var power := _shot_power()
+	var origin := _shot_origin()
+	var endpoint := _shot_endpoint()
 	var arrow: Variant = ARROW_SCRIPT.new()
-	arrow.global_position = global_position + aim_dir * 22.0
-	arrow.velocity = aim_dir * lerpf(610.0, 850.0, power)
-	arrow.vertical_velocity = lerpf(115.0, 220.0, power)
-	arrow.damage = lerpf(18.0, 44.0, power)
+	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir)
 	get_parent().add_child(arrow)
+	arrow.global_position = origin
 	arrows -= 1
 	cooldown = 0.30
 	charge_time = 0.0
@@ -130,3 +146,11 @@ func _draw() -> void:
 	if is_drawing:
 		var ratio := clampf(charge_time / max_charge_time, 0.0, 1.0)
 		draw_arc(Vector2.ZERO, 29.0, -PI / 2.0, -PI / 2.0 + TAU * ratio, 32, Color("#f1c66d"), 3.0)
+		var endpoint := to_local(_shot_endpoint())
+		var origin := to_local(_shot_origin())
+		var in_range := endpoint.distance_to(to_local(get_global_mouse_position())) < 5.0
+		var cue := Color("#baf09a") if in_range else Color("#ffb46b")
+		draw_dashed_line(origin, endpoint, Color(cue, 0.65), 1.5, 8.0)
+		draw_arc(endpoint, 10.0, 0.0, TAU, 24, cue, 2.0)
+		draw_line(endpoint - Vector2(5, 0), endpoint + Vector2(5, 0), cue, 1.5)
+		draw_line(endpoint - Vector2(0, 5), endpoint + Vector2(0, 5), cue, 1.5)
