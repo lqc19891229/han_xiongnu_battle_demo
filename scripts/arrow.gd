@@ -1,5 +1,6 @@
 extends Node2D
 
+var faction_id: int = 0
 var origin: Vector2
 var endpoint: Vector2
 var direction: Vector2 = Vector2.RIGHT
@@ -11,7 +12,8 @@ var total_distance: float = 0.0
 var stuck: bool = false
 var fade_time: float = 1.5
 
-func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: float, shot_direction: Vector2) -> void:
+func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: float, shot_direction: Vector2, shooter_faction: int = 0) -> void:
+	faction_id = shooter_faction
 	origin = start
 	endpoint = finish
 	direction = shot_direction.normalized()
@@ -19,7 +21,13 @@ func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: 
 	speed = shot_speed
 	damage = shot_damage
 
+func _ready() -> void:
+	add_to_group("battle_projectiles")
+
 func _physics_process(delta: float) -> void:
+	if get_parent().get("battle_finished"):
+		queue_free()
+		return
 	if stuck:
 		fade_time -= delta
 		if fade_time <= 0.0:
@@ -35,10 +43,10 @@ func _physics_process(delta: float) -> void:
 	var best_t: float = INF
 	# Use the first circle intersection along the swept ground segment.
 	# Height is visual only, so charge cannot cause an otherwise valid shot to miss.
-	for enemy in get_tree().get_nodes_in_group("enemies"):
-		if not is_instance_valid(enemy) or enemy.is_queued_for_deletion():
+	for enemy in get_tree().get_nodes_in_group("battle_units"):
+		if not is_instance_valid(enemy) or not enemy.call("is_alive") or enemy.get("faction_id") == faction_id:
 			continue
-		var offset := previous - enemy.global_position
+		var offset := previous - (enemy as Node2D).global_position
 		var radius := 18.0
 		var c := offset.length_squared() - radius * radius
 		var hit_t := INF

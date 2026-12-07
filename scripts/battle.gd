@@ -11,7 +11,10 @@ var player_label: Label
 var weapon_label: Label
 var help_label: Label
 var result_label: Label
-var initial_enemy_count: int = 0
+var battle_finished: bool = false
+var selected_group: int = 0
+var command_text: String = "Charge"
+var command_names: Array[String] = ["All", "Infantry", "Ranged", "Cavalry"]
 
 func _ready() -> void:
 	_add_grass()
@@ -29,7 +32,7 @@ func _add_grass() -> void:
 func _spawn_player() -> void:
 	player = PLAYER_SCRIPT.new()
 	player.name = "PlayerMountedArcher"
-	player.global_position = Vector2.ZERO
+	player.global_position = Vector2(-300, 0)
 	add_child(player)
 	var camera := Camera2D.new()
 	camera.name = "BattleCamera"
@@ -40,23 +43,33 @@ func _spawn_player() -> void:
 	camera.make_current()
 
 func _spawn_enemies() -> void:
-	var rng := RandomNumberGenerator.new()
-	rng.randomize()
-	# Pursuing steppe cavalry approach from the west.
-	for i in range(12):
-		var enemy: Variant = ENEMY_SCRIPT.new()
-		enemy.name = "XiongnuCavalry_%02d" % i
-		enemy.configure(player, true, Color("#8d5637"), Color("#d4a56b"))
-		enemy.global_position = Vector2(-420.0 - rng.randf_range(0.0, 220.0), rng.randf_range(-330.0, 330.0))
-		add_child(enemy)
-	# Han infantry form a loose line to the east.
-	for i in range(8):
-		var enemy: Variant = ENEMY_SCRIPT.new()
-		enemy.name = "HanInfantry_%02d" % i
-		enemy.configure(player, false, Color("#7b3030"), Color("#d6b28a"))
-		enemy.global_position = Vector2(390.0 + rng.randf_range(0.0, 120.0), -260.0 + float(i) * 72.0)
-		add_child(enemy)
-	initial_enemy_count = 20
+	for i in range(29):
+		var kind := "infantry" if i < 10 else ("spearman" if i < 15 else ("archer" if i < 20 else ("crossbow" if i < 25 else "cavalry")))
+		_spawn_unit(0, kind, i, Vector2(-460 - floorf(float(i) / 10.0) * 42.0, float(i % 10 - 5) * 42.0))
+	for i in range(30):
+		var kind := "cavalry" if i < 15 else "horse_archer"
+		_spawn_unit(1, kind, i, Vector2(430 + floorf(float(i) / 10.0) * 45.0, float(i % 10 - 5) * 42.0))
+
+func _spawn_unit(team: int, kind: String, index: int, pos: Vector2) -> void:
+	var unit: Variant = ENEMY_SCRIPT.new()
+	unit.name = "Unit_%d_%02d" % [team, index]
+	unit.configure(team, kind, player, Vector2(-65.0 - floorf(float(index) / 8.0) * 35.0, float(index % 8) * 35.0 - 120.0))
+	unit.position = pos
+	add_child(unit)
+
+func _matches_group(unit: Node) -> bool:
+	var kind: String = unit.get("troop_type")
+	match selected_group:
+		1: return kind in ["infantry", "spearman"]
+		2: return kind in ["archer", "crossbow"]
+		3: return kind in ["cavalry", "horse_archer"]
+	return true
+
+func _issue_order(order: String) -> void:
+	command_text = order.capitalize()
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if unit != player and unit.get("faction_id") == 0 and _matches_group(unit):
+			unit.call("set_order", order, get_global_mouse_position())
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -69,7 +82,7 @@ func _build_hud() -> void:
 	hud_layer.add_child(root)
 
 	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(310, 104))
-	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nMounted Archery Test\nEnemies remaining: 20", 17)
+	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nHan 30 vs Xiongnu 30", 17)
 
 	var player_panel := _make_panel(root, Vector2(18, 585), Vector2(300, 112))
 	player_label = _make_label(player_panel, "Mounted Archer\nHealth: 100 / 100\nStamina: 100 / 100", 16)
@@ -77,8 +90,8 @@ func _build_hud() -> void:
 	var weapon_panel := _make_panel(root, Vector2(965, 585), Vector2(295, 112))
 	weapon_label = _make_label(weapon_panel, "Composite Bow\nArrows: 40 / 40\nDraw: 0%", 16)
 
-	var help_panel := _make_panel(root, Vector2(350, 620), Vector2(580, 76))
-	help_label = _make_label(help_panel, "WASD Move   SHIFT Gallop   Hold LMB Draw / Release Shoot\nR Refill arrows   Aim with mouse — shoot independently of horse direction", 14)
+	var help_panel := _make_panel(root, Vector2(330, 585), Vector2(625, 112))
+	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Hold-release bow\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
 
 	result_label = Label.new()
 	result_label.position = Vector2(430, 275)
@@ -125,25 +138,51 @@ func _make_label(parent: Control, value: String, font_size: int) -> Label:
 	return label
 
 func _unhandled_input(event: InputEvent) -> void:
-	if player != null and is_instance_valid(player):
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode == KEY_F5 and battle_finished:
+			get_tree().reload_current_scene()
+			return
+		if battle_finished:
+			return
+		match event.keycode:
+			KEY_1: selected_group = 0
+			KEY_2: selected_group = 1
+			KEY_3: selected_group = 2
+			KEY_4: selected_group = 3
+			KEY_F1: _issue_order("follow")
+			KEY_F2: _issue_order("move")
+			KEY_F3: _issue_order("hold")
+			KEY_F4: _issue_order("charge")
+			KEY_F5: _issue_order("harass")
+			KEY_F6: _issue_order("retreat")
+	if not battle_finished and is_instance_valid(player):
 		player.handle_battle_input(event)
 
 func _process(_delta: float) -> void:
-	if player == null or not is_instance_valid(player):
+	if not is_instance_valid(player):
 		return
-	var alive := get_tree().get_nodes_in_group("enemies").size()
-	top_label.text = "FRONTIER SKIRMISH\nMounted Archery Test\nEnemies remaining: %d / %d" % [alive, initial_enemy_count]
-	player_label.text = "Mounted Archer\nHealth: %d / 100\nStamina: %d / 100" % [roundi(player.health), roundi(player.stamina)]
-	var draw_percent := 0
-	if player.is_drawing:
-		draw_percent = roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
-	weapon_label.text = "Composite Bow\nArrows: %d / 40\nDraw: %d%%" % [player.arrows, draw_percent]
-	if player.health <= 0.0:
-		result_label.text = "YOU HAVE FALLEN\nPress F5 to restart"
-	elif alive == 0:
-		result_label.text = "FIELD CLEARED\nMounted archery demonstration complete"
-	else:
-		result_label.text = ""
+	var allies := 0
+	var enemies := 0
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if not unit.call("is_alive"):
+			continue
+		if unit.get("faction_id") == 0:
+			allies += 1
+		else:
+			enemies += 1
+	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nGroup: %s | Order: %s" % [allies, enemies, command_names[selected_group], command_text]
+	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
+	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
+	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]
+	if not battle_finished and (player.health <= 0.0 or enemies == 0):
+		battle_finished = true
+		player.is_drawing = false
+		player.attack_windup = 0.0
+		player.set_physics_process(false)
+		player.queue_redraw()
+		for arrow in get_tree().get_nodes_in_group("battle_projectiles"):
+			arrow.queue_free()
+		result_label.text = "VICTORY\nPress F5 to restart" if enemies == 0 and player.health > 0.0 else "DEFEAT\nPress F5 to restart"
 
 func _draw() -> void:
 	draw_rect(Rect2(-3000, -3000, 6000, 6000), Color("#777447"), true)
