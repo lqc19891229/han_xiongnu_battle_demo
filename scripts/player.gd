@@ -7,11 +7,11 @@ const WEAPON_SCRIPT = preload("res://scripts/weapon_data.gd")
 @export var slow_turn_rate: float = 6.0
 @export var fast_turn_rate: float = 2.2
 var weapon_index: int = 0
-var melee_weapons: Array[Resource] = []
+var melee_weapons: Array = []
 var attack_windup: float = 0.0
 var attack_flash: float = 0.0
 var attack_direction: Vector2 = Vector2.RIGHT
-var attack_weapon: Resource
+var attack_weapon: Variant
 var horse_speed: float = 0.0
 
 @export var move_speed: float = 225.0
@@ -33,8 +33,8 @@ var max_stamina: float = 100.0
 func _ready() -> void:
 	super._ready()
 	add_to_group("player")
-	var saber = WEAPON_SCRIPT.new()
-	var spear = WEAPON_SCRIPT.new()
+	var saber: Variant = WEAPON_SCRIPT.new()
+	var spear: Variant = WEAPON_SCRIPT.new()
 	spear.display_name = "Spear"
 	spear.damage = 38.0
 	spear.reach = 86.0
@@ -184,7 +184,7 @@ func _draw() -> void:
 
 	# Rider torso and head.
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
-	draw_colored_polygon(PackedVector2Array([Vector2(-7, -8), Vector2(5, -10), Vector2(8, 2), Vector2(-4, 5)]), Color("#8b3f2c"))
+	draw_colored_polygon(PackedVector2Array([Vector2(-7, -8), Vector2(5, -10), Vector2(8, 2), Vector2(-4, 5)]), Color("#527eaa"))
 	draw_circle(Vector2(1, -14), 5.5, Color("#d3a276"))
 	draw_arc(Vector2(1, -15), 6.0, PI, TAU, 12, Color("#30251d"), 3.0)
 	draw_line(Vector2(-4, -19), Vector2(7, -19), Color("#c2a36b"), 3.0)
