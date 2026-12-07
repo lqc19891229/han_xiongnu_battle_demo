@@ -30,9 +30,9 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	attack_timer = randf_range(0.1, 0.8)
 	decision_timer = randf_range(0.0, 0.2)
 
-func set_order(value: String) -> void:
+func set_order(value: String, destination: Vector2 = Vector2.ZERO) -> void:
 	order = value
-	hold_position = global_position
+	hold_position = destination + slot if value == "move" else global_position
 	disengage = 0.0
 
 func _physics_process(delta: float) -> void:
@@ -54,12 +54,12 @@ func _physics_process(delta: float) -> void:
 	var ranged := troop_type in ["archer", "crossbow", "horse_archer"]
 	var attack_range := 280.0 if ranged else (48.0 if troop_type == "spearman" or is_cavalry else 34.0)
 	var anchor := hold_position
-	var constrained := order == "hold" or order == "follow"
+	var constrained := order in ["hold", "follow", "move"]
 	if order == "follow" and is_instance_valid(leader):
 		anchor = leader.global_position + slot
 	if order == "retreat":
 		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
-	elif constrained and global_position.distance_to(anchor) > 42.0:
+	elif constrained and global_position.distance_to(anchor) > 20.0:
 		desired = global_position.direction_to(anchor)
 	elif is_instance_valid(target):
 		var offset := target.global_position - global_position
@@ -70,7 +70,7 @@ func _physics_process(delta: float) -> void:
 			if troop_type == "cavalry" and not constrained:
 				disengage = 0.65
 		if not constrained:
-			if troop_type == "horse_archer":
+			if troop_type == "horse_archer" or (order == "harass" and ranged):
 				desired = toward.orthogonal() * orbit_sign
 				desired += toward * clampf((distance - 220.0) / 75.0, -1.0, 1.0)
 			elif disengage > 0.0:
@@ -109,7 +109,7 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		var aim := victim.global_position + (victim as CharacterBody2D).velocity * (start.distance_to(victim.global_position) / 850.0)
 		var arrow_direction := start.direction_to(aim)
 		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
-		var arrow = ARROW_SCRIPT.new()
+		var arrow: Variant = ARROW_SCRIPT.new()
 		arrow.configure(start, finish, 850.0, 19.0 if troop_type == "crossbow" else 13.0, arrow_direction, faction_id)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
