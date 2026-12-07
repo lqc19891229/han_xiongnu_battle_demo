@@ -1,6 +1,18 @@
-extends CharacterBody2D
+extends "res://scripts/battle_unit.gd"
 
 const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
+const WEAPON_SCRIPT = preload("res://scripts/weapon_data.gd")
+@export var acceleration: float = 420.0
+@export var braking: float = 650.0
+@export var slow_turn_rate: float = 6.0
+@export var fast_turn_rate: float = 2.2
+var weapon_index: int = 0
+var melee_weapons: Array[Resource] = []
+var attack_windup: float = 0.0
+var attack_flash: float = 0.0
+var attack_direction: Vector2 = Vector2.RIGHT
+var attack_weapon: Resource
+var horse_speed: float = 0.0
 
 @export var move_speed: float = 225.0
 @export var gallop_speed: float = 335.0
@@ -10,7 +22,6 @@ const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
 
 var move_dir: Vector2 = Vector2.RIGHT
 var aim_dir: Vector2 = Vector2.LEFT
-var health: float = 100.0
 var stamina: float = 100.0
 var arrows: int = 40
 var is_drawing: bool = false
@@ -20,12 +31,24 @@ var reload_cooldown: float = 0.0
 var max_stamina: float = 100.0
 
 func _ready() -> void:
-	collision_layer = 1
-	collision_mask = 0
+	super._ready()
+	add_to_group("player")
+	var saber = WEAPON_SCRIPT.new()
+	var spear = WEAPON_SCRIPT.new()
+	spear.display_name = "Spear"
+	spear.damage = 38.0
+	spear.reach = 86.0
+	spear.half_angle_degrees = 20.0
+	spear.cooldown = 0.66
+	spear.windup = 0.20
+	melee_weapons = [saber, spear]
 
 func _physics_process(delta: float) -> void:
 	if health <= 0.0:
 		velocity = Vector2.ZERO
+		is_drawing = false
+		attack_windup = 0.0
+		queue_redraw()
 		return
 
 	var input_dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
@@ -37,10 +60,22 @@ func _physics_process(delta: float) -> void:
 	else:
 		stamina = minf(max_stamina, stamina + 17.0 * delta)
 
-	velocity = input_dir * current_speed
-	move_and_slide()
+	var desired_speed := 0.0
 	if input_dir.length() > 0.1:
-		move_dir = input_dir.normalized()
+		var turn_rate := lerpf(slow_turn_rate, fast_turn_rate, clampf(horse_speed / gallop_speed, 0.0, 1.0))
+		var turn := wrapf(input_dir.angle() - move_dir.angle(), -PI, PI)
+		move_dir = move_dir.rotated(clampf(turn, -turn_rate * delta, turn_rate * delta)).normalized()
+		desired_speed = current_speed * lerpf(0.38, 1.0, maxf(0.0, move_dir.dot(input_dir.normalized())))
+	horse_speed = move_toward(horse_speed, desired_speed, (acceleration if desired_speed > horse_speed else braking) * delta)
+	velocity = move_dir * horse_speed + separation() * 35.0
+	move_and_slide()
+	clamp_to_field()
+	hit_flash = maxf(0.0, hit_flash - delta)
+	attack_flash = maxf(0.0, attack_flash - delta)
+	if attack_windup > 0.0:
+		attack_windup = maxf(0.0, attack_windup - delta)
+		if attack_windup <= 0.0:
+			_resolve_melee()
 
 	var mouse_vector := get_global_mouse_position() - global_position
 	if mouse_vector.length() > 4.0:
@@ -59,6 +94,9 @@ func handle_battle_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			if weapon_index != 0:
+				_start_melee()
+				return
 			if arrows > 0 and cooldown <= 0.0 and reload_cooldown <= 0.0 and not is_drawing:
 				is_drawing = true
 				charge_time = 0.0
@@ -66,7 +104,11 @@ func handle_battle_input(event: InputEvent) -> void:
 			if is_drawing:
 				_fire_arrow()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_R and arrows < 40 and reload_cooldown <= 0.0:
+		if event.keycode == KEY_Q and attack_windup <= 0.0:
+			weapon_index = (weapon_index + 1) % 3
+			is_drawing = false
+			charge_time = 0.0
+		elif event.keycode == KEY_R and arrows < 40 and reload_cooldown <= 0.0:
 			reload_cooldown = 1.0
 			arrows = 40
 			is_drawing = false
@@ -96,16 +138,34 @@ func _fire_arrow() -> void:
 	var origin := _shot_origin()
 	var endpoint := _shot_endpoint()
 	var arrow: Variant = ARROW_SCRIPT.new()
-	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir)
+	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir, faction_id)
 	get_parent().add_child(arrow)
 	arrow.global_position = origin
 	arrows -= 1
 	cooldown = 0.30
 	charge_time = 0.0
 
-func take_damage(amount: float) -> void:
-	health = maxf(0.0, health - amount)
-	queue_redraw()
+func weapon_name() -> String:
+	return "Composite Bow" if weapon_index == 0 else str(melee_weapons[weapon_index - 1].display_name)
+
+func _start_melee() -> void:
+	if cooldown > 0.0 or attack_windup > 0.0:
+		return
+	var mouse_vector := get_global_mouse_position() - global_position
+	if mouse_vector.length() > 4.0:
+		aim_dir = mouse_vector.normalized()
+	attack_direction = aim_dir
+	attack_weapon = melee_weapons[weapon_index - 1]
+	attack_windup = attack_weapon.windup
+	cooldown = attack_weapon.cooldown + attack_windup
+
+func _resolve_melee() -> void:
+	attack_flash = 0.18
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if not is_hostile(unit):
+			continue
+		if attack_weapon.hits((unit as Node2D).global_position - global_position, attack_direction):
+			unit.call("take_damage", attack_weapon.damage * (1.0 + 0.35 * horse_speed / gallop_speed))
 
 func _draw() -> void:
 	# Ground shadow.
@@ -131,13 +191,17 @@ func _draw() -> void:
 
 	# Bow, arrow and arm point toward the mouse, not the horse's travel direction.
 	draw_set_transform(Vector2(4, -9), aim_dir.angle(), Vector2.ONE)
-	draw_arc(Vector2(8, 0), 10.5, -1.18, 1.18, 18, Color("#d8b16e"), 2.4)
-	draw_line(Vector2(12, -9), Vector2(12, 9), Color("#e7d3a9"), 1.0)
-	draw_line(Vector2(0, 0), Vector2(8, 0), Color("#d3a276"), 3.0)
-	if is_drawing:
-		var pull := clampf(charge_time / max_charge_time, 0.0, 1.0)
-		draw_line(Vector2(1, 0), Vector2(25.0 + pull * 4.0, 0), Color("#ead6ae"), 2.0)
-		draw_circle(Vector2(25.0 + pull * 4.0, 0), 2.0, Color("#f4e5bd"))
+	if weapon_index == 0:
+		draw_arc(Vector2(8, 0), 10.5, -1.18, 1.18, 18, Color("#d8b16e"), 2.4)
+		draw_line(Vector2(12, -9), Vector2(12, 9), Color("#e7d3a9"), 1.0)
+		draw_line(Vector2(0, 0), Vector2(8, 0), Color("#d3a276"), 3.0)
+		if is_drawing:
+			var pull := clampf(charge_time / max_charge_time, 0.0, 1.0)
+			draw_line(Vector2(1, 0), Vector2(25.0 + pull * 4.0, 0), Color("#ead6ae"), 2.0)
+			draw_circle(Vector2(25.0 + pull * 4.0, 0), 2.0, Color("#f4e5bd"))
+
+	else:
+		draw_line(Vector2.ZERO, Vector2(34 if weapon_index == 1 else 52, 0), Color("#e1d6be"), 3.0)
 
 	# Selection marker and aim cue.
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -154,3 +218,9 @@ func _draw() -> void:
 		draw_arc(endpoint, 10.0, 0.0, TAU, 24, cue, 2.0)
 		draw_line(endpoint - Vector2(5, 0), endpoint + Vector2(5, 0), cue, 1.5)
 		draw_line(endpoint - Vector2(0, 5), endpoint + Vector2(0, 5), cue, 1.5)
+
+	if attack_flash > 0.0 and attack_weapon != null:
+		var half_angle := deg_to_rad(float(attack_weapon.half_angle_degrees))
+		draw_arc(Vector2.ZERO, float(attack_weapon.reach), attack_direction.angle() - half_angle, attack_direction.angle() + half_angle, 24, Color(1.0, 0.85, 0.5, attack_flash / 0.18), 4.0)
+	if hit_flash > 0.0:
+		draw_circle(Vector2.ZERO, 15.0, Color(1.0, 0.4, 0.3, 0.35))
