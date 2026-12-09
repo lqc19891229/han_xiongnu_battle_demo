@@ -193,7 +193,7 @@ func _assign_formation(units: Array[Node2D], order: String, center: Vector2, hea
 		var best := 0
 		var best_distance := INF
 		for i in range(remaining.size()):
-			var distance := remaining[i].global_position.distance_squared_to(goal)
+			var distance = remaining[i].global_position.distance_squared_to(goal)
 			if distance < best_distance:
 				best = i
 				best_distance = distance
