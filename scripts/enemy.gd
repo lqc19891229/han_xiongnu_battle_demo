@@ -18,7 +18,6 @@ var orbit_sign: float = 1.0
 var weapon_range: float = 34.0
 var weapon_damage: float = 9.0
 var weapon_interval: float = 1.05
-var armor: float = 0.0
 var escape_direction: Vector2 = Vector2.RIGHT
 var morale: float = 100.0
 var morale_timer: float = 0.0
@@ -76,15 +75,19 @@ func _lose_mount() -> void:
 		windup_duration = 0.28
 	queue_redraw()
 
-func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false, penetration: float = 0.0) -> void:
 	if not is_alive() or amount <= 0.0:
 		return
+	var incoming := amount
+	if not routing and fall_timer <= 0.0 and stagger <= 0.0 and windup_left <= 0.0 and order != "retreat":
+		var defense_facing := formation_heading if formation_ready else facing
+		incoming = shield_damage(incoming, source_direction, defense_facing, ranged)
 	if not is_cavalry:
-		take_damage(amount)
+		_apply_rider_damage(armor_damage(incoming, penetration))
 		return
-	var horse_damage := minf(horse_health, amount * (0.55 if ranged else 0.40))
+	var horse_damage := minf(horse_health, incoming * (0.55 if ranged else 0.40))
 	horse_health -= horse_damage
-	take_damage(amount - horse_damage)
+	_apply_rider_damage(armor_damage(incoming - horse_damage, penetration))
 	if horse_health <= 0.0 and is_alive():
 		_lose_mount()
 
@@ -203,16 +206,18 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	speed = 175.0 if is_cavalry else 85.0
 	match kind:
 		"infantry":
-			armor = 3.0
+			configure_protection("lamellar", 5.0, 55.0)
 		"spearman":
 			weapon_range = 58.0
 			weapon_damage = 11.0
-			armor = 2.0
+			configure_protection("light", 3.0, 0.0)
 		"archer":
+			configure_protection("light", 1.0, 0.0)
 			weapon_range = 280.0
 			weapon_damage = 13.0
 			weapon_interval = 1.3
 		"crossbow":
+			configure_protection("light", 2.0, 0.0)
 			weapon_range = 320.0
 			weapon_damage = 22.0
 			weapon_interval = 2.2
@@ -220,8 +225,9 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 			weapon_range = 48.0
 			weapon_damage = 15.0
 			weapon_interval = 1.2
-			armor = 3.0
+			configure_protection("lamellar", 5.0, 0.0)
 		"horse_archer":
+			configure_protection("light", 2.0, 0.0)
 			weapon_range = 260.0
 			weapon_damage = 12.0
 			weapon_interval = 1.4
@@ -371,7 +377,7 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		var arrow_direction := start.direction_to(aim)
 		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
 		var arrow: Variant = ARROW_SCRIPT.new()
-		arrow.configure(start, finish, 850.0, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id)
+		arrow.configure(start, finish, 850.0, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id, 0.65 if troop_type == "crossbow" else 0.30)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
 	else:
@@ -380,12 +386,14 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 			damage *= 1.65
 		if troop_type == "cavalry":
 			damage *= 1.0 + pending_charge_bonus
-		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false)
+		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false, 0.45 if troop_type == "spearman" else 0.10)
 
 func take_damage(amount: float) -> void:
-	if not is_alive():
+	_apply_rider_damage(armor_damage(amount))
+
+func _apply_rider_damage(effective: float) -> void:
+	if not is_alive() or effective <= 0.0:
 		return
-	var effective := maxf(0.0, amount - minf(armor, amount * 0.5))
 	if effective >= 18.0:
 		stagger = 0.16
 		_cancel_attack()
@@ -423,6 +431,11 @@ func _draw() -> void:
 	var morale_color := Color("#82bc78") if morale >= 70.0 else (Color("#d6b759") if morale >= 40.0 else Color("#e47748"))
 	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width, 3.0), Color("#34291f"))
 	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width * morale / 100.0, 3.0), morale_color)
+	if max_shield_health > 0.0:
+		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width, 3.0), Color("#34291f"))
+		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width * shield_health / max_shield_health, 3.0), Color("#8eb9c9"))
+	if shield_flash > 0.0:
+		draw_arc(Vector2.ZERO, 20.0, facing.angle() - PI / 3.0, facing.angle() + PI / 3.0, 18, Color("#aee0ef"), 3.0)
 	if is_cavalry:
 		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width, 3.0), Color("#34291f"))
 		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width * horse_health / maxf(max_horse_health, 1.0), 3.0), Color("#c5a36b"))
