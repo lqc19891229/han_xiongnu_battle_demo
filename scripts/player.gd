@@ -93,14 +93,14 @@ func _apply_unblocked_hit(amount: float, ranged: bool) -> void:
 		var horse_damage := minf(horse_health, incoming * horse_share)
 		horse_health = maxf(0.0, horse_health - horse_damage)
 		super.take_damage(incoming - horse_damage)
-		if horse_health <= 0.0:
+		if horse_health <= 0.0 and is_alive():
 			_dismount(true)
 	else:
 		super.take_damage(incoming)
 
 
 func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
-	if not is_alive():
+	if not is_alive() or amount <= 0.0:
 		return
 	if not ranged and guarding and source_direction.length_squared() > 0.001 and aim_dir.dot(source_direction.normalized()) >= 0.5:
 		var cost := maxf(8.0, amount * 0.8)
@@ -228,7 +228,8 @@ func handle_battle_input(event: InputEvent) -> void:
 				_fire_arrow()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		if event.keycode == KEY_E:
-			_toggle_mount()
+			if not (weapon_index != 0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+				_toggle_mount()
 		elif event.keycode == KEY_Q and attack_windup <= 0.0 and not guarding and guard_break <= 0.0:
 			weapon_index = (weapon_index + 1) % 3
 			is_drawing = false
