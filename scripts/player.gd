@@ -32,10 +32,10 @@ var max_stamina: float = 100.0
 var guarding: bool = false
 var guard_break: float = 0.0
 var guard_flash: float = 0.0
-@export var max_horse_health: float = 120.0
+@export var max_horse_health: float = 60.0
 @export var foot_speed: float = 105.0
 @export var remount_radius: float = 55.0
-var horse_health: float = 120.0
+var horse_health: float = 60.0
 var mounted: bool = true
 var parked_horse_position: Vector2 = Vector2.ZERO
 var parked_horse_heading: Vector2 = Vector2.RIGHT
@@ -89,8 +89,8 @@ func _toggle_mount() -> void:
 func _apply_unblocked_hit(amount: float, ranged: bool) -> void:
 	var incoming := maxf(0.0, amount)
 	if mounted:
-		var horse_share := 0.40 if ranged else 0.30
-		var horse_damage := incoming * horse_share
+		var horse_share := 0.55 if ranged else 0.40
+		var horse_damage := minf(horse_health, incoming * horse_share)
 		horse_health = maxf(0.0, horse_health - horse_damage)
 		super.take_damage(incoming - horse_damage)
 		if horse_health <= 0.0:
