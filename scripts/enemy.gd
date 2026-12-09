@@ -15,6 +15,11 @@ var slot: Vector2
 var hold_position: Vector2
 var disengage: float = 0.0
 var orbit_sign: float = 1.0
+var weapon_range: float = 34.0
+var weapon_damage: float = 9.0
+var weapon_interval: float = 1.05
+var armor: float = 0.0
+var escape_direction: Vector2 = Vector2.RIGHT
 
 func configure(team: int, kind: String, commander: Node2D, formation_slot: Vector2) -> void:
 	faction_id = team
@@ -26,6 +31,30 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	max_health = 75.0 if is_cavalry else 85.0
 	health = max_health
 	speed = 175.0 if is_cavalry else 85.0
+	match kind:
+		"infantry":
+			armor = 3.0
+		"spearman":
+			weapon_range = 58.0
+			weapon_damage = 11.0
+			armor = 2.0
+		"archer":
+			weapon_range = 280.0
+			weapon_damage = 13.0
+			weapon_interval = 1.3
+		"crossbow":
+			weapon_range = 320.0
+			weapon_damage = 22.0
+			weapon_interval = 2.2
+		"cavalry":
+			weapon_range = 48.0
+			weapon_damage = 15.0
+			weapon_interval = 1.2
+			armor = 3.0
+		"horse_archer":
+			weapon_range = 260.0
+			weapon_damage = 12.0
+			weapon_interval = 1.4
 	orbit_sign = 1.0 if formation_slot.y >= 0.0 else -1.0
 	attack_timer = randf_range(0.1, 0.8)
 	decision_timer = randf_range(0.0, 0.2)
@@ -52,7 +81,7 @@ func _physics_process(delta: float) -> void:
 		target = _nearest_enemy()
 	var desired := Vector2.ZERO
 	var ranged := troop_type in ["archer", "crossbow", "horse_archer"]
-	var attack_range := 280.0 if ranged else (48.0 if troop_type == "spearman" or is_cavalry else 34.0)
+	var attack_range := weapon_range
 	var anchor := hold_position
 	var constrained := order in ["hold", "follow", "move"]
 	if order == "follow" and is_instance_valid(leader):
@@ -65,17 +94,18 @@ func _physics_process(delta: float) -> void:
 		var offset := target.global_position - global_position
 		var distance := offset.length()
 		var toward := offset.normalized()
-		if distance <= attack_range and attack_timer <= 0.0:
+		if distance <= attack_range and attack_timer <= 0.0 and disengage <= 0.0:
 			_attack(target, ranged)
 			if troop_type == "cavalry" and not constrained:
-				disengage = 0.65
+				disengage = 0.85
+				escape_direction = -toward
 		if not constrained:
 			if troop_type == "horse_archer" or (order == "harass" and ranged):
 				desired = toward.orthogonal() * orbit_sign
 				desired += toward * clampf((distance - 220.0) / 75.0, -1.0, 1.0)
 			elif disengage > 0.0:
-				desired = facing
-			elif ranged and distance < 120.0:
+				desired = escape_direction
+			elif ranged and distance < attack_range * 0.45:
 				desired = -toward
 			elif distance > attack_range * 0.85:
 				desired = toward
@@ -110,13 +140,22 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		var arrow_direction := start.direction_to(aim)
 		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
 		var arrow: Variant = ARROW_SCRIPT.new()
-		arrow.configure(start, finish, 850.0, 19.0 if troop_type == "crossbow" else 13.0, arrow_direction, faction_id)
+		arrow.configure(start, finish, 850.0, weapon_damage, arrow_direction, faction_id)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
-		attack_timer = 2.2 if troop_type == "crossbow" else randf_range(1.1, 1.5)
+		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 	else:
-		victim.call("take_damage", 13.0 if troop_type == "cavalry" else 9.0)
-		attack_timer = randf_range(0.85, 1.25)
+		var damage := weapon_damage
+		if troop_type == "spearman" and victim.get("troop_type") in ["cavalry", "horse_archer"]:
+			damage *= 1.65
+		if troop_type == "cavalry":
+			var alignment := maxf(0.0, velocity.normalized().dot(global_position.direction_to(victim.global_position)))
+			damage *= 1.0 + 0.6 * clampf(velocity.length() / speed, 0.0, 1.0) * alignment
+		victim.call("take_damage", damage)
+		attack_timer = weapon_interval * randf_range(0.9, 1.1)
+
+func take_damage(amount: float) -> void:
+	super.take_damage(maxf(0.0, amount - minf(armor, amount * 0.5)))
 
 func _draw() -> void:
 	# Ground shadow.

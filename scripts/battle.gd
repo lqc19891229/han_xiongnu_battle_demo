@@ -13,7 +13,7 @@ var help_label: Label
 var result_label: Label
 var battle_finished: bool = false
 var selected_group: int = 0
-var command_text: String = "Charge"
+var group_orders: Array[String] = ["Charge", "Charge", "Charge", "Charge"]
 var command_names: Array[String] = ["All", "Infantry", "Ranged", "Cavalry"]
 
 func _ready() -> void:
@@ -66,7 +66,11 @@ func _matches_group(unit: Node) -> bool:
 	return true
 
 func _issue_order(order: String) -> void:
-	command_text = order.capitalize()
+	if selected_group == 0:
+		group_orders.fill(order.capitalize())
+	else:
+		group_orders[selected_group] = order.capitalize()
+		group_orders[0] = "Mixed"
 	for unit in get_tree().get_nodes_in_group("battle_units"):
 		if unit != player and unit.get("faction_id") == 0 and _matches_group(unit):
 			unit.call("set_order", order, get_global_mouse_position())
@@ -170,7 +174,7 @@ func _process(_delta: float) -> void:
 			allies += 1
 		else:
 			enemies += 1
-	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nGroup: %s | Order: %s" % [allies, enemies, command_names[selected_group], command_text]
+	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nGroup: %s | Order: %s" % [allies, enemies, command_names[selected_group], group_orders[selected_group]]
 	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
 	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]
@@ -182,7 +186,8 @@ func _process(_delta: float) -> void:
 		player.queue_redraw()
 		for arrow in get_tree().get_nodes_in_group("battle_projectiles"):
 			arrow.queue_free()
-		result_label.text = "VICTORY\nPress F5 to restart" if enemies == 0 and player.health > 0.0 else "DEFEAT\nPress F5 to restart"
+		var outcome := "VICTORY" if enemies == 0 and player.health > 0.0 else "DEFEAT"
+		result_label.text = "%s\nHan losses: %d | Xiongnu losses: %d\nPress F5 to restart" % [outcome, 30 - allies, 30 - enemies]
 
 func _draw() -> void:
 	draw_rect(Rect2(-3000, -3000, 6000, 6000), Color("#777447"), true)
