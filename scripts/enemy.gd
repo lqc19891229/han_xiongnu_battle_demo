@@ -1,5 +1,6 @@
 extends "res://scripts/battle_unit.gd"
 const ARROW_SCRIPT = preload("res://scripts/arrow.gd")
+const WEAPON_SCRIPT = preload("res://scripts/weapon_data.gd")
 var leader: Node2D
 var target: Node2D
 var is_cavalry: bool = false
@@ -42,6 +43,32 @@ var max_horse_health: float = 0.0
 var horse_health: float = 0.0
 var fall_timer: float = 0.0
 var lost_mount: bool = false
+var active_weapon: Variant
+var ammo: int = 0
+var reload_left: float = 0.0
+var combat_stamina: float = 100.0
+var using_backup: bool = false
+
+func _equip_weapon(kind: String, fill_ammo: bool = false) -> void:
+	active_weapon = WEAPON_SCRIPT.profile(kind)
+	weapon_range = active_weapon.reach
+	weapon_damage = active_weapon.damage
+	weapon_interval = active_weapon.cooldown
+	windup_duration = active_weapon.windup
+	if fill_ammo:
+		ammo = active_weapon.ammo_capacity
+
+func _equip_backup_if_empty() -> void:
+	if active_weapon == null or not active_weapon.ranged or ammo > 0:
+		return
+	_cancel_attack()
+	using_backup = true
+	reload_left = 0.0
+	troop_type = "cavalry" if is_cavalry else "infantry"
+	_equip_weapon(troop_type)
+	attack_timer = maxf(attack_timer, 0.4)
+	decision_timer = 0.0
+
 
 func mount_speed_factor() -> float:
 	return lerpf(0.5, 1.0, clampf(horse_health / maxf(max_horse_health, 1.0), 0.0, 1.0)) if is_cavalry else 1.0
@@ -63,16 +90,12 @@ func _lose_mount() -> void:
 		routing = true
 		order = "route"
 		target = null
-	if original_troop_type == "horse_archer":
+	if original_troop_type == "horse_archer" and not using_backup and ammo > 0:
 		troop_type = "archer"
-		weapon_range = 260.0
-		windup_duration = 0.48
+		_equip_weapon("dismounted_archer")
 	else:
 		troop_type = "infantry"
-		weapon_range = 34.0
-		weapon_damage = 9.0
-		weapon_interval = 1.05
-		windup_duration = 0.28
+		_equip_weapon("infantry")
 	queue_redraw()
 
 func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false, penetration: float = 0.0) -> void:
@@ -97,8 +120,11 @@ func _cancel_attack() -> void:
 	pending_target = null
 
 func _begin_attack(victim: Node2D, ranged: bool) -> void:
-	if windup_left > 0.0 or attack_timer > 0.0 or stagger > 0.0 or routing or not is_instance_valid(victim) or not is_hostile(victim):
+	if windup_left > 0.0 or attack_timer > 0.0 or reload_left > 0.0 or stagger > 0.0 or fall_timer > 0.0 or routing or not is_instance_valid(victim) or not is_hostile(victim):
 		return
+	if active_weapon == null or ranged != bool(active_weapon.ranged) or (ranged and ammo <= 0) or combat_stamina < float(active_weapon.stamina_cost):
+		return
+	combat_stamina -= float(active_weapon.stamina_cost)
 	pending_target = victim
 	pending_ranged = ranged
 	pending_direction = global_position.direction_to(victim.global_position)
@@ -205,39 +231,13 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	health = max_health
 	speed = 175.0 if is_cavalry else 85.0
 	match kind:
-		"infantry":
-			configure_protection("lamellar", 5.0, 55.0)
-		"spearman":
-			weapon_range = 58.0
-			weapon_damage = 11.0
-			configure_protection("light", 3.0, 0.0)
-		"archer":
-			configure_protection("light", 1.0, 0.0)
-			weapon_range = 280.0
-			weapon_damage = 13.0
-			weapon_interval = 1.3
-		"crossbow":
-			configure_protection("light", 2.0, 0.0)
-			weapon_range = 320.0
-			weapon_damage = 22.0
-			weapon_interval = 2.2
-		"cavalry":
-			weapon_range = 48.0
-			weapon_damage = 15.0
-			weapon_interval = 1.2
-			configure_protection("lamellar", 5.0, 0.0)
-		"horse_archer":
-			configure_protection("light", 2.0, 0.0)
-			weapon_range = 260.0
-			weapon_damage = 12.0
-			weapon_interval = 1.4
-	match kind:
-		"infantry": windup_duration = 0.28
-		"spearman": windup_duration = 0.34
-		"archer": windup_duration = 0.48
-		"crossbow": windup_duration = 0.55
-		"cavalry": windup_duration = 0.24
-		"horse_archer": windup_duration = 0.38
+		"infantry": configure_protection("lamellar", 5.0, 55.0)
+		"spearman": configure_protection("light", 3.0, 0.0)
+		"archer": configure_protection("light", 1.0, 0.0)
+		"crossbow": configure_protection("light", 2.0, 0.0)
+		"cavalry": configure_protection("lamellar", 5.0, 0.0)
+		"horse_archer": configure_protection("light", 2.0, 0.0)
+	_equip_weapon(kind, true)
 	orbit_sign = 1.0 if formation_slot.y >= 0.0 else -1.0
 	attack_timer = randf_range(0.1, 0.8)
 	decision_timer = randf_range(0.0, 0.2)
@@ -260,6 +260,9 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector2.ZERO
 		return
 	attack_timer = maxf(0.0, attack_timer - delta)
+	reload_left = maxf(0.0, reload_left - delta)
+	if windup_left <= 0.0:
+		combat_stamina = minf(100.0, combat_stamina + 6.0 * delta)
 	attack_flash = maxf(0.0, attack_flash - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
 	stagger = maxf(0.0, stagger - delta)
@@ -282,13 +285,14 @@ func _physics_process(delta: float) -> void:
 			_route_step(delta)
 			return
 	_advance_attack(delta)
+	_equip_backup_if_empty()
 	decision_timer -= delta
 	disengage = maxf(0.0, disengage - delta)
 	if decision_timer <= 0.0 or not is_instance_valid(target) or not target.call("is_alive"):
 		decision_timer = 0.22
 		target = _nearest_enemy()
 	var desired := Vector2.ZERO
-	var ranged := troop_type in ["archer", "crossbow", "horse_archer"]
+	var ranged := bool(active_weapon.ranged)
 	var attack_range := weapon_range
 	var anchor := hold_position
 	var constrained := order in ["hold", "follow", "move"]
@@ -334,7 +338,7 @@ func _physics_process(delta: float) -> void:
 	var steer := (desired + separation() * avoidance).limit_length(1.0)
 	if formation_ready:
 		steer = Vector2.ZERO
-	var motion_factor := 0.55 if stagger > 0.0 else (0.65 if windup_left > 0.0 and not is_cavalry else 1.0)
+	var motion_factor := (0.55 if stagger > 0.0 else (0.65 if windup_left > 0.0 and not is_cavalry else 1.0)) * lerpf(0.7, 1.0, clampf(combat_stamina / 25.0, 0.0, 1.0))
 	velocity = velocity.move_toward(steer * speed * mount_speed_factor() * motion_factor, (340.0 if is_cavalry else 650.0) * delta)
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	if velocity.length() > 8.0:
@@ -371,13 +375,18 @@ func _nearest_enemy() -> Node2D:
 func _attack(victim: Node2D, ranged: bool) -> void:
 	attack_flash = 0.17
 	if ranged:
+		if ammo <= 0:
+			return
+		ammo -= 1
+		reload_left = float(active_weapon.reload_time)
+		var projectile_speed: float = active_weapon.projectile_speed
 		var shot_direction := global_position.direction_to(victim.global_position)
 		var start := global_position + shot_direction * 12.0
-		var aim := victim.global_position + (victim as CharacterBody2D).velocity * (start.distance_to(victim.global_position) / 850.0)
+		var aim := victim.global_position + (victim as CharacterBody2D).velocity * (start.distance_to(victim.global_position) / projectile_speed)
 		var arrow_direction := start.direction_to(aim)
-		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
+		var finish := start + arrow_direction * minf(start.distance_to(aim), weapon_range + 10.0)
 		var arrow: Variant = ARROW_SCRIPT.new()
-		arrow.configure(start, finish, 850.0, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id, 0.65 if troop_type == "crossbow" else 0.30)
+		arrow.configure(start, finish, projectile_speed, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id, active_weapon.penetration)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
 	else:
@@ -386,7 +395,7 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 			damage *= 1.65
 		if troop_type == "cavalry":
 			damage *= 1.0 + pending_charge_bonus
-		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false, 0.45 if troop_type == "spearman" else 0.10)
+		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false, active_weapon.penetration)
 
 func take_damage(amount: float) -> void:
 	_apply_rider_damage(armor_damage(amount))
@@ -456,5 +465,7 @@ func _draw() -> void:
 		draw_line(Vector2.ZERO, pending_direction * minf(weapon_range, 65.0), Color(1.0, 0.75, 0.3, 0.65), 2.0)
 	if attack_flash > 0.0:
 		draw_arc(Vector2.ZERO, minf(weapon_range, 65.0), pending_direction.angle() - 0.5, pending_direction.angle() + 0.5, 12, Color("#f3d8a4"), 2.0)
-	if troop_type in ["archer", "crossbow", "horse_archer"]:
+	if active_weapon != null and active_weapon.ranged:
 		draw_arc(Vector2(12, 0), 7.0, -1.1, 1.1, 12, trim_color, 2.0)
+		if reload_left > 0.0:
+			draw_arc(Vector2.ZERO, 18.0, -PI / 2.0, -PI / 2.0 + TAU * (1.0 - reload_left / maxf(float(active_weapon.reload_time), 0.01)), 18, Color("#9db2c5"), 1.5)
