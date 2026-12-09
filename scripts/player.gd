@@ -87,33 +87,43 @@ func _toggle_mount() -> void:
 		velocity = Vector2.ZERO
 		queue_redraw()
 
-func _apply_unblocked_hit(amount: float, ranged: bool) -> void:
+func _apply_unblocked_hit(amount: float, ranged: bool, penetration: float = 0.0) -> void:
 	var incoming := maxf(0.0, amount)
 	if mounted:
 		var horse_share := 0.55 if ranged else 0.40
 		var horse_damage := minf(horse_health, incoming * horse_share)
 		horse_health = maxf(0.0, horse_health - horse_damage)
-		super.take_damage(incoming - horse_damage)
+		super.take_damage(armor_damage(incoming - horse_damage, penetration))
 		if horse_health <= 0.0 and is_alive():
 			_dismount(true)
 	else:
-		super.take_damage(incoming)
+		super.take_damage(armor_damage(incoming, penetration))
 
 
-func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false, penetration: float = 0.0) -> void:
 	if not is_alive() or amount <= 0.0:
 		return
+	if guarding and shield_health > 0.0 and source_direction.length_squared() > 0.001 and aim_dir.dot(source_direction.normalized()) >= 0.5:
+		var shield_cost := maxf(4.0, amount * 0.35)
+		if stamina >= shield_cost:
+			stamina -= shield_cost
+			var residual := shield_damage(amount, source_direction, aim_dir, ranged)
+			_apply_unblocked_hit(residual, ranged, penetration)
+			if stamina <= 0.0:
+				_break_guard()
+			return
+		_break_guard()
 	if not ranged and guarding and source_direction.length_squared() > 0.001 and aim_dir.dot(source_direction.normalized()) >= 0.5:
 		var cost := maxf(8.0, amount * 0.8)
 		if stamina >= cost:
 			stamina -= cost
 			guard_flash = 0.2
-			super.take_damage(amount * 0.25)
+			super.take_damage(armor_damage(amount * 0.25, penetration))
 			if stamina <= 0.0:
 				_break_guard()
 			return
 		_break_guard()
-	_apply_unblocked_hit(amount, ranged)
+	_apply_unblocked_hit(amount, ranged, penetration)
 
 func _break_guard() -> void:
 	stamina = 0.0
@@ -130,6 +140,7 @@ func defense_status() -> String:
 func _ready() -> void:
 	super._ready()
 	horse_health = max_horse_health
+	configure_protection("lamellar", 4.0, 75.0)
 	add_to_group("player")
 	var saber: Variant = WEAPON_SCRIPT.new()
 	var spear: Variant = WEAPON_SCRIPT.new()
@@ -139,6 +150,7 @@ func _ready() -> void:
 	spear.half_angle_degrees = 20.0
 	spear.cooldown = 0.66
 	spear.windup = 0.20
+	spear.penetration = 0.45
 	melee_weapons = [saber, spear]
 
 func _physics_process(delta: float) -> void:
@@ -270,7 +282,7 @@ func _fire_arrow() -> void:
 	var origin := _shot_origin()
 	var endpoint := _shot_endpoint()
 	var arrow: Variant = ARROW_SCRIPT.new()
-	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir, faction_id)
+	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir, faction_id, 0.30)
 	get_parent().add_child(arrow)
 	arrow.global_position = origin
 	arrows -= 1
@@ -297,7 +309,7 @@ func _resolve_melee() -> void:
 		if not is_hostile(unit):
 			continue
 		if attack_weapon.hits((unit as Node2D).global_position - global_position, attack_direction):
-			unit.call("receive_hit", attack_weapon.damage * (1.0 + (0.35 * horse_speed / gallop_speed if mounted else 0.0)), (global_position - (unit as Node2D).global_position).normalized(), false)
+			unit.call("receive_hit", attack_weapon.damage * (1.0 + (0.35 * horse_speed / gallop_speed if mounted else 0.0)), (global_position - (unit as Node2D).global_position).normalized(), false, attack_weapon.penetration)
 
 func _draw() -> void:
 	# Ground shadow.
@@ -374,6 +386,8 @@ func _draw() -> void:
 	if attack_flash > 0.0 and attack_weapon != null:
 		var half_angle := deg_to_rad(float(attack_weapon.half_angle_degrees))
 		draw_arc(Vector2.ZERO, float(attack_weapon.reach), attack_direction.angle() - half_angle, attack_direction.angle() + half_angle, 24, Color(1.0, 0.85, 0.5, attack_flash / 0.18), 4.0)
+	if shield_flash > 0.0:
+		draw_arc(Vector2.ZERO, 37.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, Color("#aee0ef"), 4.0)
 	if guarding or guard_flash > 0.0:
 		var guard_color := Color("#f4d37b") if guard_flash > 0.0 else Color("#78cfa0")
 		draw_arc(Vector2.ZERO, 32.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, guard_color, 4.0)
