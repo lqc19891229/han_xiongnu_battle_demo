@@ -149,6 +149,7 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	_tick_impact(delta)
 	fall_timer = maxf(0.0, fall_timer - delta)
 	guard_break = maxf(0.0, guard_break - delta)
 	guard_flash = maxf(0.0, guard_flash - delta)
@@ -188,7 +189,10 @@ func _physics_process(delta: float) -> void:
 	velocity = move_dir * horse_speed + separation() * 35.0
 	if fall_timer > 0.0:
 		velocity = Vector2.ZERO
+	var previous := global_position
 	move_and_slide()
+	if mounted and galloping and _charge_contact(previous, 200.0, gallop_speed):
+		horse_speed *= 0.55
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	clamp_to_field()
 	hit_flash = maxf(0.0, hit_flash - delta)
