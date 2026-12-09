@@ -174,10 +174,19 @@ func _formation_label() -> String:
 
 func _assign_formation(units: Array[Node2D], order: String, center: Vector2, heading: Vector2, kind: int) -> void:
 	var slots := _formation_slots(kind, units.size())
+	if slots.is_empty():
+		return
 	var remaining := units.duplicate()
+	var low := Vector2(INF, INF)
+	var high := Vector2(-INF, -INF)
 	for local_slot in slots:
 		var offset := local_slot.rotated(heading.angle())
-		var goal := (center + offset).clamp(Vector2(-1370, -870), Vector2(1370, 870))
+		low = low.min(offset)
+		high = high.max(offset)
+	center = center.clamp(Vector2(-1370, -870) - low, Vector2(1370, 870) - high)
+	for local_slot in slots:
+		var offset := local_slot.rotated(heading.angle())
+		var goal := center + offset
 		var best := 0
 		var best_distance := INF
 		for i in range(remaining.size()):
