@@ -26,6 +26,20 @@ var formation_kind: int = -1
 var formation_heading: Vector2 = Vector2.RIGHT
 var follow_offset: Vector2 = Vector2.ZERO
 var formation_ready: bool = false
+var tactical_role: String = ""
+var tactical_offset: Vector2 = Vector2.ZERO
+var tactical_mode: String = ""
+var tactical_goal: Vector2 = Vector2.ZERO
+
+func apply_tactic(mode: String, goal: Vector2) -> void:
+	if routing or faction_id != 1:
+		return
+	if tactical_mode != mode:
+		disengage = 0.0
+		decision_timer = 0.0
+	tactical_mode = mode
+	tactical_goal = goal
+
 
 func set_formation_order(value: String, goal: Vector2, offset: Vector2, heading: Vector2, kind: int) -> void:
 	if routing:
@@ -165,7 +179,12 @@ func _physics_process(delta: float) -> void:
 			anchor = leader.global_position + slot
 	anchor = anchor.clamp(Vector2(-1370, -870), Vector2(1370, 870))
 	formation_ready = constrained and formation_kind >= 0 and global_position.distance_to(anchor) <= 22.0
-	if order == "retreat":
+	if faction_id == 1 and tactical_mode in ["stage", "regroup"]:
+		if global_position.distance_to(tactical_goal) > 30.0:
+			desired = global_position.direction_to(tactical_goal)
+		if is_instance_valid(target) and global_position.distance_to(target.global_position) <= attack_range and attack_timer <= 0.0:
+			_attack(target, ranged)
+	elif order == "retreat":
 		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
 	elif constrained and global_position.distance_to(anchor) > 20.0:
 		desired = global_position.direction_to(anchor)
@@ -210,6 +229,14 @@ func _nearest_enemy() -> Node2D:
 		if not is_hostile(unit):
 			continue
 		var distance := global_position.distance_squared_to((unit as Node2D).global_position)
+		# Prefer active enemies over routers, and ranged targets for assault wings.
+		if unit.get("routing"):
+			distance *= 4.0
+		if faction_id == 1 and tactical_mode == "flank_attack":
+			if unit.get("troop_type") in ["archer", "crossbow"]:
+				distance *= 0.65
+			elif unit.get("troop_type") == "spearman":
+				distance *= 1.6
 		if distance < best:
 			best = distance
 			nearest = unit as Node2D
