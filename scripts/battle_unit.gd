@@ -8,10 +8,36 @@ var hit_flash: float = 0.0
 var routing: bool = false
 var impact_cooldown: float = 0.0
 var impact_flash: float = 0.0
+var armor_type: String = "unarmored"
+var armor: float = 0.0
+var max_shield_health: float = 0.0
+var shield_health: float = 0.0
+var shield_flash: float = 0.0
+
+func configure_protection(kind: String, protection: float, shield: float) -> void:
+	armor_type = kind
+	armor = protection
+	max_shield_health = shield
+	shield_health = shield
+
+func armor_damage(amount: float, penetration: float = 0.0) -> float:
+	var incoming := maxf(amount, 0.0)
+	return incoming - minf(incoming * 0.5, armor * (1.0 - clampf(penetration, 0.0, 1.0)))
+
+func shield_damage(amount: float, source_direction: Vector2, forward: Vector2, ranged: bool) -> float:
+	if amount <= 0.0 or shield_health <= 0.0 or source_direction.length_squared() < 0.001 or forward.dot(source_direction.normalized()) < 0.5:
+		return amount
+	var absorbed := minf(shield_health, amount * (0.85 if ranged else 0.65))
+	shield_health -= absorbed
+	shield_flash = 0.2
+	queue_redraw()
+	return amount - absorbed
+
 
 func _tick_impact(delta: float) -> void:
 	impact_cooldown = maxf(0.0, impact_cooldown - delta)
 	impact_flash = maxf(0.0, impact_flash - delta)
+	shield_flash = maxf(0.0, shield_flash - delta)
 
 func _charge_contact(previous: Vector2, minimum_speed: float, reference_speed: float) -> bool:
 	if impact_cooldown > 0.0 or not is_alive() or routing or velocity.length() < minimum_speed:
@@ -54,9 +80,9 @@ func is_alive() -> bool:
 func is_hostile(other: Node) -> bool:
 	return other != self and other.get("faction_id") != faction_id and other.call("is_alive")
 
-func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false, penetration: float = 0.0) -> void:
 	# Direction points from defender toward the incoming attack.
-	take_damage(amount)
+	take_damage(armor_damage(amount, penetration))
 
 func take_damage(amount: float) -> void:
 	if not is_alive():
