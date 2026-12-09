@@ -75,7 +75,7 @@ func charge_resistance(source_direction: Vector2) -> float:
 	return 1.0
 
 func charge_damage_factor() -> float:
-	if wedge_charge and is_cavalry and troop_type == "cavalry" and morale >= 40.0 and stagger <= 0.0 and _formation_neighbors("wedge", 125.0) >= 2:
+	if wedge_charge and not routing and fall_timer <= 0.0 and is_cavalry and troop_type == "cavalry" and morale >= 40.0 and stagger <= 0.0 and _formation_neighbors("wedge", 125.0) >= 2:
 		return 1.25
 	return 1.0
 
@@ -156,7 +156,7 @@ func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false,
 		return
 	var incoming := amount
 	if not routing and fall_timer <= 0.0 and stagger <= 0.0 and windup_left <= 0.0 and order != "retreat":
-		var defense_facing := formation_heading if formation_ready else facing
+		var defense_facing := formation_heading if formation_in_position() else facing
 		incoming = shield_damage(incoming, source_direction, defense_facing, ranged, 0.15 if formation_kind == 1 and formation_effect_active() and _formation_neighbors("shield") >= 1 else 0.0)
 	if not is_cavalry:
 		_apply_rider_damage(armor_damage(incoming, penetration))
