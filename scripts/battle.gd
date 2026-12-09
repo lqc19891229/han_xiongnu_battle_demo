@@ -87,6 +87,9 @@ func _update_enemy_tactics(delta: float) -> void:
 	for unit in xiongnu:
 		var role: String = unit.get("tactical_role")
 		var local_offset: Vector2 = unit.get("tactical_offset")
+		if unit.get("lost_mount"):
+			unit.call("apply_tactic", "attack", han_center)
+			continue
 		var goal := enemy_center
 		var mode := "attack"
 		if enemy_phase == "regroup":
@@ -109,7 +112,7 @@ func _update_enemy_tactics(delta: float) -> void:
 
 
 func _unit_group(unit: Node) -> int:
-	var kind: String = unit.get("troop_type")
+	var kind: String = unit.get("original_troop_type")
 	if kind in ["infantry", "spearman"]:
 		return 1
 	if kind in ["archer", "crossbow"]:
@@ -245,7 +248,7 @@ func _spawn_unit(team: int, kind: String, index: int, pos: Vector2) -> void:
 	add_child(unit)
 
 func _matches_group(unit: Node) -> bool:
-	var kind: String = unit.get("troop_type")
+	var kind: String = unit.get("original_troop_type")
 	match selected_group:
 		1: return kind in ["infantry", "spearman"]
 		2: return kind in ["archer", "crossbow"]

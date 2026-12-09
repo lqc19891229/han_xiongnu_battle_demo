@@ -149,6 +149,7 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	_tick_impact(delta)
 	fall_timer = maxf(0.0, fall_timer - delta)
 	guard_break = maxf(0.0, guard_break - delta)
 	guard_flash = maxf(0.0, guard_flash - delta)
@@ -188,7 +189,10 @@ func _physics_process(delta: float) -> void:
 	velocity = move_dir * horse_speed + separation() * 35.0
 	if fall_timer > 0.0:
 		velocity = Vector2.ZERO
+	var previous := global_position
 	move_and_slide()
+	if mounted and galloping and _charge_contact(previous, 200.0, gallop_speed):
+		horse_speed *= 0.55
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	clamp_to_field()
 	hit_flash = maxf(0.0, hit_flash - delta)
@@ -375,6 +379,8 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 32.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, guard_color, 4.0)
 	if guard_break > 0.0:
 		draw_arc(Vector2.ZERO, 34.0, 0.0, TAU, 32, Color("#e36a52"), 3.0)
+	if impact_flash > 0.0:
+		draw_arc(Vector2.ZERO, 26.0, 0.0, TAU, 24, Color("#efbd67"), 2.0)
 	if fall_timer > 0.0:
 		draw_arc(Vector2.ZERO, 28.0, 0.0, TAU, 24, Color("#e36a52"), 3.0)
 	if hit_flash > 0.0:

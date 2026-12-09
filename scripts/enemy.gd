@@ -38,6 +38,56 @@ var pending_direction: Vector2 = Vector2.RIGHT
 var pending_charge_bonus: float = 0.0
 var stagger: float = 0.0
 var gait_phase: float = 0.0
+var original_troop_type: String = "infantry"
+var max_horse_health: float = 0.0
+var horse_health: float = 0.0
+var fall_timer: float = 0.0
+var lost_mount: bool = false
+
+func mount_speed_factor() -> float:
+	return lerpf(0.5, 1.0, clampf(horse_health / maxf(max_horse_health, 1.0), 0.0, 1.0)) if is_cavalry else 1.0
+
+func _lose_mount() -> void:
+	if not is_cavalry or not is_alive():
+		return
+	is_cavalry = false
+	lost_mount = true
+	horse_health = 0.0
+	fall_timer = 0.9
+	speed = 85.0
+	velocity = Vector2.ZERO
+	disengage = 0.0
+	_cancel_attack()
+	attack_timer = maxf(attack_timer, fall_timer)
+	morale = maxf(0.0, morale - 15.0)
+	if morale < 20.0:
+		routing = true
+		order = "route"
+		target = null
+	if original_troop_type == "horse_archer":
+		troop_type = "archer"
+		weapon_range = 260.0
+		windup_duration = 0.48
+	else:
+		troop_type = "infantry"
+		weapon_range = 34.0
+		weapon_damage = 9.0
+		weapon_interval = 1.05
+		windup_duration = 0.28
+	queue_redraw()
+
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+	if not is_alive() or amount <= 0.0:
+		return
+	if not is_cavalry:
+		take_damage(amount)
+		return
+	var horse_damage := minf(horse_health, amount * (0.55 if ranged else 0.40))
+	horse_health -= horse_damage
+	take_damage(amount - horse_damage)
+	if horse_health <= 0.0 and is_alive():
+		_lose_mount()
+
 
 func _cancel_attack() -> void:
 	windup_left = 0.0
@@ -129,7 +179,7 @@ func _update_morale(elapsed: float) -> void:
 func _route_step(delta: float) -> void:
 	var exit_direction := Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
 	var steer := (exit_direction + separation() * 0.35).normalized()
-	velocity = velocity.move_toward(steer * speed * 1.15, 650.0 * delta)
+	velocity = velocity.move_toward(steer * speed * mount_speed_factor() * 1.15, 650.0 * delta)
 	facing = velocity.normalized()
 	move_and_slide()
 	clamp_to_field()
@@ -141,9 +191,12 @@ func _route_step(delta: float) -> void:
 func configure(team: int, kind: String, commander: Node2D, formation_slot: Vector2) -> void:
 	faction_id = team
 	troop_type = kind
+	original_troop_type = kind
 	leader = commander
 	slot = formation_slot
 	is_cavalry = kind == "cavalry" or kind == "horse_archer"
+	max_horse_health = 45.0 if is_cavalry else 0.0
+	horse_health = max_horse_health
 	body_color = Color("#527eaa") if team == 0 else Color("#a6533c")
 	max_health = 75.0 if is_cavalry else 85.0
 	health = max_health
@@ -204,6 +257,12 @@ func _physics_process(delta: float) -> void:
 	attack_flash = maxf(0.0, attack_flash - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
 	stagger = maxf(0.0, stagger - delta)
+	_tick_impact(delta)
+	if fall_timer > 0.0:
+		fall_timer = maxf(0.0, fall_timer - delta)
+		velocity = Vector2.ZERO
+		queue_redraw()
+		return
 	if routing:
 		_cancel_attack()
 		_route_step(delta)
@@ -270,12 +329,17 @@ func _physics_process(delta: float) -> void:
 	if formation_ready:
 		steer = Vector2.ZERO
 	var motion_factor := 0.55 if stagger > 0.0 else (0.65 if windup_left > 0.0 and not is_cavalry else 1.0)
-	velocity = velocity.move_toward(steer * speed * motion_factor, (340.0 if is_cavalry else 650.0) * delta)
+	velocity = velocity.move_toward(steer * speed * mount_speed_factor() * motion_factor, (340.0 if is_cavalry else 650.0) * delta)
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	if velocity.length() > 8.0:
 		facing = velocity.normalized()
+	var previous := global_position
 	move_and_slide()
 	clamp_to_field()
+	if is_cavalry and troop_type == "cavalry" and not constrained and order != "retreat" and tactical_mode not in ["stage", "regroup"]:
+		if _charge_contact(previous, 125.0, speed):
+			_cancel_attack()
+			attack_timer = maxf(attack_timer, 0.25)
 	queue_redraw()
 
 func _nearest_enemy() -> Node2D:
@@ -359,6 +423,13 @@ func _draw() -> void:
 	var morale_color := Color("#82bc78") if morale >= 70.0 else (Color("#d6b759") if morale >= 40.0 else Color("#e47748"))
 	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width, 3.0), Color("#34291f"))
 	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width * morale / 100.0, 3.0), morale_color)
+	if is_cavalry:
+		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width, 3.0), Color("#34291f"))
+		draw_rect(Rect2(-bar_width / 2.0, -35.0, bar_width * horse_health / maxf(max_horse_health, 1.0), 3.0), Color("#c5a36b"))
+	if fall_timer > 0.0:
+		draw_arc(Vector2.ZERO, 19.0, 0.0, TAU, 24, Color("#e36a52"), 2.0)
+	if impact_flash > 0.0:
+		draw_arc(Vector2.ZERO, 25.0, 0.0, TAU, 24, Color("#efbd67"), 2.0)
 	if routing:
 		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color("#efbd67"), 2.0)
 	if formation_ready and not routing:

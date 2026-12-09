@@ -6,6 +6,42 @@ var health: float = 100.0
 var max_health: float = 100.0
 var hit_flash: float = 0.0
 var routing: bool = false
+var impact_cooldown: float = 0.0
+var impact_flash: float = 0.0
+
+func _tick_impact(delta: float) -> void:
+	impact_cooldown = maxf(0.0, impact_cooldown - delta)
+	impact_flash = maxf(0.0, impact_flash - delta)
+
+func _charge_contact(previous: Vector2, minimum_speed: float, reference_speed: float) -> bool:
+	if impact_cooldown > 0.0 or not is_alive() or routing or velocity.length() < minimum_speed:
+		return false
+	var segment := global_position - previous
+	var length_squared := segment.length_squared()
+	if length_squared < 0.001:
+		return false
+	var victim: Node2D = null
+	var best_t := INF
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if not is_hostile(unit):
+			continue
+		var candidate := unit as Node2D
+		var offset := candidate.global_position - previous
+		if offset.dot(segment) <= 0.0:
+			continue
+		var t := clampf(offset.dot(segment) / length_squared, 0.0, 1.0)
+		if candidate.global_position.distance_squared_to(previous + segment * t) <= 24.0 * 24.0 and t < best_t:
+			best_t = t
+			victim = candidate
+	if victim == null:
+		return false
+	var damage := lerpf(5.0, 14.0, clampf((velocity.length() - minimum_speed) / maxf(reference_speed - minimum_speed, 1.0), 0.0, 1.0))
+	impact_cooldown = 0.8
+	impact_flash = 0.2
+	victim.call("receive_hit", damage, -segment.normalized(), false)
+	velocity *= 0.55
+	return true
+
 
 func _ready() -> void:
 	collision_layer = 0

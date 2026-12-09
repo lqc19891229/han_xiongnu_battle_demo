@@ -92,6 +92,27 @@ func _run() -> void:
 	attacker._begin_attack(dummy, false)
 	attacker._advance_attack(1.0)
 	check(dummy.health < initial_hp, "in range attack resolves")
+	var rider: Variant = enemies[2]
+	var rider_hp: float = rider.health
+	rider.receive_hit(20.0, Vector2.LEFT, true)
+	check(is_equal_approx(rider.horse_health, 34.0), "AI mount damage split")
+	check(rider.health < rider_hp, "AI rider takes remaining damage")
+	check(rider.mount_speed_factor() < 1.0, "injured AI mount slows")
+	rider.horse_health = 2.0
+	rider.receive_hit(10.0, Vector2.LEFT, true)
+	check(not rider.is_cavalry and rider.lost_mount and rider.fall_timer > 0.0, "AI forced dismount")
+	check(rider.troop_type == "infantry" and rider.original_troop_type == "cavalry", "dismounted role and original group")
+	var charger: Variant = enemies[3]
+	var contact_dummy: Variant = allies[1]
+	charger.global_position = Vector2(1010, 700)
+	charger.velocity = Vector2(175, 0)
+	contact_dummy.global_position = Vector2(1025, 700)
+	var contact_hp: float = contact_dummy.health
+	check(charger._charge_contact(Vector2(990, 700), 125.0, 175.0), "swept charge contact")
+	check(contact_dummy.health < contact_hp, "charge contact damage")
+	check(is_equal_approx(charger.velocity.length(), 175.0 * 0.55), "charge slows attacker")
+	charger.velocity = Vector2(175, 0)
+	check(not charger._charge_contact(Vector2(990, 700), 125.0, 175.0), "charge cooldown prevents repeat")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
