@@ -124,6 +124,29 @@ func _run() -> void:
 	player.shield_health = 2.0
 	check(is_equal_approx(player.shield_damage(20.0, Vector2.RIGHT, Vector2.RIGHT, false), 18.0), "shield break passes overflow")
 	check(is_zero_approx(player.shield_health), "shield broken")
+	var bowman: Variant = enemies[15]
+	var old_ammo: int = bowman.ammo
+	bowman.global_position = Vector2(0, 0)
+	dummy.global_position = Vector2(20, 0)
+	bowman.attack_timer = 0.0
+	bowman._begin_attack(dummy, true)
+	check(bowman.ammo == old_ammo, "AI windup does not spend ammo")
+	bowman._advance_attack(1.0)
+	check(bowman.ammo == old_ammo - 1 and bowman.reload_left > 0.0, "AI shot spends ammo and reloads")
+	bowman.ammo = 0
+	bowman._equip_backup_if_empty()
+	check(bowman.using_backup and not bowman.active_weapon.ranged and bowman.original_troop_type == "horse_archer", "empty AI switches to backup")
+	player.fall_timer = 0.0
+	player.stamina = 5.0
+	check(not player._spend_attack_stamina(8.0) and is_equal_approx(player.stamina, 5.0), "exhausted attack rejected")
+	player.stamina = 20.0
+	check(player._spend_attack_stamina(8.0) and is_equal_approx(player.stamina, 12.0), "attack consumes stamina")
+	player.arrows = 35
+	player.reserve_arrows = 3
+	player._start_refill()
+	check(player.arrows == 35 and player.refill_left > 0.0, "refill delayed")
+	player._advance_refill(1.0)
+	check(player.arrows == 38 and player.reserve_arrows == 0, "refill conserves total ammo")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
