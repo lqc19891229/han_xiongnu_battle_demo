@@ -82,7 +82,7 @@ func _update_formations(delta: float) -> void:
 			var heading: Vector2 = state.heading
 			if state.order == "follow":
 				heading = player.move_dir
-				center = player.global_position + (state.follow_center as Vector2).rotated(heading.angle())
+				center = player.global_position + Vector2(state.follow_center).rotated(heading.angle())
 			_assign_formation(members, str(state.order), center, heading, int(state.kind), int(id), false)
 
 func _selected_integrity() -> String:
@@ -90,7 +90,7 @@ func _selected_integrity() -> String:
 	var total := 0.0
 	var count := 0
 	for unit in units:
-		if int(unit.get("formation_id")) > 0:
+		if int(unit.get("formation_id")) > 0 and not unit.get("wedge_charge"):
 			total += float(unit.get("formation_integrity"))
 			count += 1
 	return "%d%%" % roundi(total / float(count) * 100.0) if count > 0 else "--"
@@ -250,8 +250,6 @@ func _assign_formation(units: Array[Node2D], order: String, center: Vector2, hea
 		formation_serial += 1
 		cohort_id = formation_serial
 	var established := false
-	if formations.has(cohort_id):
-		established = bool(formations[cohort_id].established)
 	formations[cohort_id] = {"count": units.size(), "center": center, "heading": heading, "kind": kind, "order": order, "established": established, "follow_center": (center - player.global_position).rotated(-heading.angle())}
 	for local_slot in slots:
 		var offset := local_slot.rotated(heading.angle())
