@@ -5,6 +5,7 @@ var troop_type: String = "cavalry"
 var health: float = 100.0
 var max_health: float = 100.0
 var hit_flash: float = 0.0
+var routing: bool = false
 
 func _ready() -> void:
 	collision_layer = 0
@@ -27,8 +28,10 @@ func take_damage(amount: float) -> void:
 	health = maxf(0.0, health - maxf(amount, 0.0))
 	hit_flash = 0.14
 	queue_redraw()
-	if health <= 0.0 and not is_in_group("player"):
-		queue_free()
+	if health <= 0.0:
+		get_parent().call("record_casualty", faction_id, false)
+		if not is_in_group("player"):
+			queue_free()
 
 func separation() -> Vector2:
 	var force := Vector2.ZERO
