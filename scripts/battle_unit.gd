@@ -17,6 +17,10 @@ func is_alive() -> bool:
 func is_hostile(other: Node) -> bool:
 	return other != self and other.get("faction_id") != faction_id and other.call("is_alive")
 
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+	# Direction points from defender toward the incoming attack.
+	take_damage(amount)
+
 func take_damage(amount: float) -> void:
 	if not is_alive():
 		return

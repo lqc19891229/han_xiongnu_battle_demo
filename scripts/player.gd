@@ -29,6 +29,36 @@ var charge_time: float = 0.0
 var cooldown: float = 0.0
 var reload_cooldown: float = 0.0
 var max_stamina: float = 100.0
+var guarding: bool = false
+var guard_break: float = 0.0
+var guard_flash: float = 0.0
+
+func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
+	if not is_alive():
+		return
+	if not ranged and guarding and source_direction.length_squared() > 0.001 and aim_dir.dot(source_direction.normalized()) >= 0.5:
+		var cost := maxf(8.0, amount * 0.8)
+		if stamina >= cost:
+			stamina -= cost
+			guard_flash = 0.2
+			super.take_damage(amount * 0.25)
+			if stamina <= 0.0:
+				_break_guard()
+			return
+		_break_guard()
+	super.take_damage(amount)
+
+func _break_guard() -> void:
+	stamina = 0.0
+	guarding = false
+	guard_break = 0.8
+	attack_windup = 0.0
+	is_drawing = false
+
+func defense_status() -> String:
+	if guard_break > 0.0:
+		return "Guard broken"
+	return "Guarding" if guarding else "Ready"
 
 func _ready() -> void:
 	super._ready()
@@ -51,14 +81,24 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	guard_break = maxf(0.0, guard_break - delta)
+	guard_flash = maxf(0.0, guard_flash - delta)
+	var guard_aim := get_global_mouse_position() - global_position
+	if guard_aim.length_squared() > 16.0:
+		aim_dir = guard_aim.normalized()
+	guarding = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and weapon_index != 0 and attack_windup <= 0.0 and guard_break <= 0.0 and stamina > 0.0
 	var input_dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	var galloping := Input.is_key_pressed(KEY_SHIFT) and stamina > 0.0 and input_dir.length() > 0.1
+	var galloping := Input.is_key_pressed(KEY_SHIFT) and stamina > 0.0 and input_dir.length() > 0.1 and not guarding and guard_break <= 0.0
 	var current_speed := move_speed
 	if galloping:
 		current_speed = gallop_speed
 		stamina = maxf(0.0, stamina - 27.0 * delta)
-	else:
+	elif not guarding and guard_break <= 0.0:
 		stamina = minf(max_stamina, stamina + 17.0 * delta)
+	if guarding:
+		current_speed *= 0.55
+	elif guard_break > 0.0:
+		current_speed *= 0.35
 
 	var desired_speed := 0.0
 	if input_dir.length() > 0.1:
@@ -94,6 +134,8 @@ func handle_battle_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
+			if guarding or guard_break > 0.0 or (weapon_index != 0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
+				return
 			if weapon_index != 0:
 				_start_melee()
 				return
@@ -104,11 +146,11 @@ func handle_battle_input(event: InputEvent) -> void:
 			if is_drawing:
 				_fire_arrow()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_Q and attack_windup <= 0.0:
+		if event.keycode == KEY_Q and attack_windup <= 0.0 and not guarding and guard_break <= 0.0:
 			weapon_index = (weapon_index + 1) % 3
 			is_drawing = false
 			charge_time = 0.0
-		elif event.keycode == KEY_R and arrows < 40 and reload_cooldown <= 0.0:
+		elif event.keycode == KEY_R and arrows < 40 and reload_cooldown <= 0.0 and not guarding and guard_break <= 0.0:
 			reload_cooldown = 1.0
 			arrows = 40
 			is_drawing = false
@@ -165,7 +207,7 @@ func _resolve_melee() -> void:
 		if not is_hostile(unit):
 			continue
 		if attack_weapon.hits((unit as Node2D).global_position - global_position, attack_direction):
-			unit.call("take_damage", attack_weapon.damage * (1.0 + 0.35 * horse_speed / gallop_speed))
+			unit.call("receive_hit", attack_weapon.damage * (1.0 + 0.35 * horse_speed / gallop_speed), (global_position - (unit as Node2D).global_position).normalized(), false)
 
 func _draw() -> void:
 	# Ground shadow.
@@ -222,5 +264,10 @@ func _draw() -> void:
 	if attack_flash > 0.0 and attack_weapon != null:
 		var half_angle := deg_to_rad(float(attack_weapon.half_angle_degrees))
 		draw_arc(Vector2.ZERO, float(attack_weapon.reach), attack_direction.angle() - half_angle, attack_direction.angle() + half_angle, 24, Color(1.0, 0.85, 0.5, attack_flash / 0.18), 4.0)
+	if guarding or guard_flash > 0.0:
+		var guard_color := Color("#f4d37b") if guard_flash > 0.0 else Color("#78cfa0")
+		draw_arc(Vector2.ZERO, 32.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, guard_color, 4.0)
+	if guard_break > 0.0:
+		draw_arc(Vector2.ZERO, 34.0, 0.0, TAU, 32, Color("#e36a52"), 3.0)
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 15.0, Color(1.0, 0.4, 0.3, 0.35))

@@ -95,7 +95,7 @@ func _build_hud() -> void:
 	weapon_label = _make_label(weapon_panel, "Composite Bow\nArrows: 40 / 40\nDraw: 0%", 16)
 
 	var help_panel := _make_panel(root, Vector2(330, 585), Vector2(625, 112))
-	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Hold-release bow\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
+	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
 
 	result_label = Label.new()
 	result_label.position = Vector2(430, 275)
@@ -176,11 +176,15 @@ func _process(_delta: float) -> void:
 			enemies += 1
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nGroup: %s | Order: %s" % [allies, enemies, command_names[selected_group], group_orders[selected_group]]
 	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
+	player_label.text += "\n" + player.defense_status()
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
 	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]
 	if not battle_finished and (player.health <= 0.0 or enemies == 0):
 		battle_finished = true
 		player.is_drawing = false
+		player.guarding = false
+		player.guard_flash = 0.0
+		player.guard_break = 0.0
 		player.attack_windup = 0.0
 		player.set_physics_process(false)
 		player.queue_redraw()
