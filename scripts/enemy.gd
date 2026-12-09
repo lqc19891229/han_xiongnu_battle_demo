@@ -22,6 +22,23 @@ var armor: float = 0.0
 var escape_direction: Vector2 = Vector2.RIGHT
 var morale: float = 100.0
 var morale_timer: float = 0.0
+var formation_kind: int = -1
+var formation_heading: Vector2 = Vector2.RIGHT
+var follow_offset: Vector2 = Vector2.ZERO
+var formation_ready: bool = false
+
+func set_formation_order(value: String, goal: Vector2, offset: Vector2, heading: Vector2, kind: int) -> void:
+	if routing:
+		return
+	order = value
+	hold_position = goal
+	formation_heading = heading
+	formation_kind = kind
+	formation_ready = false
+	disengage = 0.0
+	if value == "follow" and is_instance_valid(leader):
+		follow_offset = (goal - leader.global_position).rotated(-heading.angle())
+
 
 func _update_morale(elapsed: float) -> void:
 	var friends := 0
@@ -103,6 +120,8 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 func set_order(value: String, destination: Vector2 = Vector2.ZERO) -> void:
 	if routing:
 		return
+	formation_kind = -1
+	formation_ready = false
 	order = value
 	hold_position = destination + slot if value == "move" else global_position
 	disengage = 0.0
@@ -138,7 +157,14 @@ func _physics_process(delta: float) -> void:
 	var anchor := hold_position
 	var constrained := order in ["hold", "follow", "move"]
 	if order == "follow" and is_instance_valid(leader):
-		anchor = leader.global_position + slot
+		if formation_kind >= 0:
+			var leader_heading: Vector2 = leader.get("move_dir")
+			formation_heading = leader_heading
+			anchor = leader.global_position + follow_offset.rotated(leader_heading.angle())
+		else:
+			anchor = leader.global_position + slot
+	anchor = anchor.clamp(Vector2(-1370, -870), Vector2(1370, 870))
+	formation_ready = constrained and formation_kind >= 0 and global_position.distance_to(anchor) <= 22.0
 	if order == "retreat":
 		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
 	elif constrained and global_position.distance_to(anchor) > 20.0:
@@ -164,7 +190,12 @@ func _physics_process(delta: float) -> void:
 				desired = toward
 		if desired.length_squared() < 0.01:
 			facing = toward
-	var steer := (desired + separation() * 0.85).limit_length(1.0)
+	if formation_ready and desired.length_squared() < 0.01 and not is_instance_valid(target):
+		facing = formation_heading
+	var avoidance := 0.3 if formation_kind >= 0 and constrained else 0.85
+	var steer := (desired + separation() * avoidance).limit_length(1.0)
+	if formation_ready:
+		steer = Vector2.ZERO
 	velocity = velocity.move_toward(steer * speed, (340.0 if is_cavalry else 650.0) * delta)
 	if velocity.length() > 8.0:
 		facing = velocity.normalized()
@@ -247,6 +278,8 @@ func _draw() -> void:
 	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width * morale / 100.0, 3.0), morale_color)
 	if routing:
 		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color("#efbd67"), 2.0)
+	if formation_ready and not routing:
+		draw_arc(Vector2.ZERO, 15.0, 0.0, TAU, 18, Color("#a8d6ae"), 1.0)
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 14.0, Color(1.0, 0.85, 0.72, 0.35))
 
