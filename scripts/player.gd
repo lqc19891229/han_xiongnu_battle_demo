@@ -379,6 +379,8 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 32.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, guard_color, 4.0)
 	if guard_break > 0.0:
 		draw_arc(Vector2.ZERO, 34.0, 0.0, TAU, 32, Color("#e36a52"), 3.0)
+	if impact_flash > 0.0:
+		draw_arc(Vector2.ZERO, 26.0, 0.0, TAU, 24, Color("#efbd67"), 2.0)
 	if fall_timer > 0.0:
 		draw_arc(Vector2.ZERO, 28.0, 0.0, TAU, 24, Color("#e36a52"), 3.0)
 	if hit_flash > 0.0:
