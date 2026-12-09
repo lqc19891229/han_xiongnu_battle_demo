@@ -216,14 +216,14 @@ func _build_hud() -> void:
 	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(390, 165))
 	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nHan 30 vs Xiongnu 30", 17)
 
-	var player_panel := _make_panel(root, Vector2(18, 585), Vector2(300, 112))
+	var player_panel := _make_panel(root, Vector2(18, 560), Vector2(300, 137))
 	player_label = _make_label(player_panel, "Mounted Archer\nHealth: 100 / 100\nStamina: 100 / 100", 16)
 
 	var weapon_panel := _make_panel(root, Vector2(965, 585), Vector2(295, 112))
 	weapon_label = _make_label(weapon_panel, "Composite Bow\nArrows: 40 / 40\nDraw: 0%", 16)
 
 	var help_panel := _make_panel(root, Vector2(330, 585), Vector2(625, 112))
-	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat\n5 Line  6 Wall  7 Square  8 Wedge  9 Loose", 13)
+	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill | E Mount\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat\n5 Line  6 Wall  7 Square  8 Wedge  9 Loose", 13)
 
 	result_label = Label.new()
 	result_label.position = Vector2(290, 255)
@@ -320,7 +320,7 @@ func _process(_delta: float) -> void:
 				xiongnu_routing += 1
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
 	top_label.text += "\nFormation: " + _formation_label()
-	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
+	player_label.text = "%s\nHealth: %d / 100 | Horse: %d / %d\nStamina: %d / 100 | Speed: %d" % [player.mount_status(), roundi(player.health), roundi(player.horse_health), roundi(player.max_horse_health), roundi(player.stamina), roundi(player.horse_speed)]
 	player_label.text += "\n" + player.defense_status()
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
 	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]

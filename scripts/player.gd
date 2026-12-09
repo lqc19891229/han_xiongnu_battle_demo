@@ -32,6 +32,72 @@ var max_stamina: float = 100.0
 var guarding: bool = false
 var guard_break: float = 0.0
 var guard_flash: float = 0.0
+@export var max_horse_health: float = 60.0
+@export var foot_speed: float = 105.0
+@export var remount_radius: float = 55.0
+var horse_health: float = 60.0
+var mounted: bool = true
+var parked_horse_position: Vector2 = Vector2.ZERO
+var parked_horse_heading: Vector2 = Vector2.RIGHT
+var fall_timer: float = 0.0
+
+func mount_status() -> String:
+	if fall_timer > 0.0:
+		return "Fallen"
+	if mounted:
+		return "Mounted"
+	if horse_health <= 0.0:
+		return "On foot (horse lost)"
+	return "On foot"
+
+func _dismount(forced: bool) -> void:
+	parked_horse_position = global_position
+	parked_horse_heading = move_dir
+	mounted = false
+	troop_type = "infantry"
+	horse_speed = 0.0
+	velocity = Vector2.ZERO
+	guarding = false
+	is_drawing = false
+	charge_time = 0.0
+	attack_windup = 0.0
+	attack_flash = 0.0
+	if forced:
+		fall_timer = 0.9
+		cooldown = maxf(cooldown, fall_timer)
+		global_position += move_dir.orthogonal() * 24.0
+	else:
+		global_position += move_dir.orthogonal() * 32.0
+	clamp_to_field()
+	queue_redraw()
+
+func _toggle_mount() -> void:
+	if fall_timer > 0.0 or guard_break > 0.0 or guarding or attack_windup > 0.0 or is_drawing:
+		return
+	if mounted:
+		if horse_speed <= 80.0:
+			_dismount(false)
+	elif horse_health > 0.0 and global_position.distance_to(parked_horse_position) <= remount_radius:
+		global_position = parked_horse_position
+		move_dir = parked_horse_heading
+		mounted = true
+		troop_type = "cavalry"
+		horse_speed = 0.0
+		velocity = Vector2.ZERO
+		queue_redraw()
+
+func _apply_unblocked_hit(amount: float, ranged: bool) -> void:
+	var incoming := maxf(0.0, amount)
+	if mounted:
+		var horse_share := 0.55 if ranged else 0.40
+		var horse_damage := minf(horse_health, incoming * horse_share)
+		horse_health = maxf(0.0, horse_health - horse_damage)
+		super.take_damage(incoming - horse_damage)
+		if horse_health <= 0.0:
+			_dismount(true)
+	else:
+		super.take_damage(incoming)
+
 
 func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false) -> void:
 	if not is_alive():
@@ -46,7 +112,7 @@ func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false)
 				_break_guard()
 			return
 		_break_guard()
-	super.take_damage(amount)
+	_apply_unblocked_hit(amount, ranged)
 
 func _break_guard() -> void:
 	stamina = 0.0
@@ -62,6 +128,7 @@ func defense_status() -> String:
 
 func _ready() -> void:
 	super._ready()
+	horse_health = max_horse_health
 	add_to_group("player")
 	var saber: Variant = WEAPON_SCRIPT.new()
 	var spear: Variant = WEAPON_SCRIPT.new()
@@ -81,20 +148,26 @@ func _physics_process(delta: float) -> void:
 		queue_redraw()
 		return
 
+	fall_timer = maxf(0.0, fall_timer - delta)
 	guard_break = maxf(0.0, guard_break - delta)
 	guard_flash = maxf(0.0, guard_flash - delta)
 	var guard_aim := get_global_mouse_position() - global_position
 	if guard_aim.length_squared() > 16.0:
 		aim_dir = guard_aim.normalized()
-	guarding = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and weapon_index != 0 and attack_windup <= 0.0 and guard_break <= 0.0 and stamina > 0.0
+	guarding = Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) and weapon_index != 0 and attack_windup <= 0.0 and guard_break <= 0.0 and stamina > 0.0 and fall_timer <= 0.0
 	var input_dir := Input.get_vector("move_left", "move_right", "move_up", "move_down")
-	var galloping := Input.is_key_pressed(KEY_SHIFT) and stamina > 0.0 and input_dir.length() > 0.1 and not guarding and guard_break <= 0.0
-	var current_speed := move_speed
+	var galloping := mounted and Input.is_key_pressed(KEY_SHIFT) and stamina > 0.0 and input_dir.length() > 0.1 and not guarding and guard_break <= 0.0
+	var current_speed := move_speed if mounted else foot_speed
 	if galloping:
 		current_speed = gallop_speed
 		stamina = maxf(0.0, stamina - 27.0 * delta)
 	elif not guarding and guard_break <= 0.0:
 		stamina = minf(max_stamina, stamina + 17.0 * delta)
+	if mounted:
+		current_speed *= lerpf(0.5, 1.0, clampf(horse_health / maxf(max_horse_health, 1.0), 0.0, 1.0))
+	if fall_timer > 0.0:
+		current_speed = 0.0
+		input_dir = Vector2.ZERO
 	if guarding:
 		current_speed *= 0.55
 	elif guard_break > 0.0:
@@ -102,12 +175,18 @@ func _physics_process(delta: float) -> void:
 
 	var desired_speed := 0.0
 	if input_dir.length() > 0.1:
-		var turn_rate := lerpf(slow_turn_rate, fast_turn_rate, clampf(horse_speed / gallop_speed, 0.0, 1.0))
-		var turn := wrapf(input_dir.angle() - move_dir.angle(), -PI, PI)
-		move_dir = move_dir.rotated(clampf(turn, -turn_rate * delta, turn_rate * delta)).normalized()
-		desired_speed = current_speed * lerpf(0.38, 1.0, maxf(0.0, move_dir.dot(input_dir.normalized())))
+		if mounted:
+			var turn_rate := lerpf(slow_turn_rate, fast_turn_rate, clampf(horse_speed / gallop_speed, 0.0, 1.0))
+			var turn := wrapf(input_dir.angle() - move_dir.angle(), -PI, PI)
+			move_dir = move_dir.rotated(clampf(turn, -turn_rate * delta, turn_rate * delta)).normalized()
+			desired_speed = current_speed * lerpf(0.38, 1.0, maxf(0.0, move_dir.dot(input_dir.normalized())))
+		else:
+			move_dir = input_dir.normalized()
+			desired_speed = current_speed
 	horse_speed = move_toward(horse_speed, desired_speed, (acceleration if desired_speed > horse_speed else braking) * delta)
 	velocity = move_dir * horse_speed + separation() * 35.0
+	if fall_timer > 0.0:
+		velocity = Vector2.ZERO
 	move_and_slide()
 	clamp_to_field()
 	hit_flash = maxf(0.0, hit_flash - delta)
@@ -132,6 +211,8 @@ func handle_battle_input(event: InputEvent) -> void:
 		if event is InputEventKey and event.pressed and event.keycode == KEY_F5:
 			get_tree().reload_current_scene()
 		return
+	if fall_timer > 0.0:
+		return
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
 		if event.pressed:
 			if guarding or guard_break > 0.0 or (weapon_index != 0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
@@ -146,7 +227,9 @@ func handle_battle_input(event: InputEvent) -> void:
 			if is_drawing:
 				_fire_arrow()
 	elif event is InputEventKey and event.pressed and not event.echo:
-		if event.keycode == KEY_Q and attack_windup <= 0.0 and not guarding and guard_break <= 0.0:
+		if event.keycode == KEY_E:
+			_toggle_mount()
+		elif event.keycode == KEY_Q and attack_windup <= 0.0 and not guarding and guard_break <= 0.0:
 			weapon_index = (weapon_index + 1) % 3
 			is_drawing = false
 			charge_time = 0.0
@@ -161,7 +244,7 @@ func _shot_power() -> float:
 	return clampf(charge_time / maxf(max_charge_time, 0.01), 0.18, 1.0)
 
 func _shot_origin() -> Vector2:
-	return global_position + aim_dir * 22.0
+	return global_position + aim_dir * (22.0 if mounted else 14.0)
 
 func _shot_endpoint() -> Vector2:
 	var origin := _shot_origin()
@@ -207,22 +290,30 @@ func _resolve_melee() -> void:
 		if not is_hostile(unit):
 			continue
 		if attack_weapon.hits((unit as Node2D).global_position - global_position, attack_direction):
-			unit.call("receive_hit", attack_weapon.damage * (1.0 + 0.35 * horse_speed / gallop_speed), (global_position - (unit as Node2D).global_position).normalized(), false)
+			unit.call("receive_hit", attack_weapon.damage * (1.0 + (0.35 * horse_speed / gallop_speed if mounted else 0.0)), (global_position - (unit as Node2D).global_position).normalized(), false)
 
 func _draw() -> void:
 	# Ground shadow.
 	draw_set_transform(Vector2(0, 9), 0.0, Vector2(1.7, 0.75))
 	draw_circle(Vector2.ZERO, 13.0, Color(0.08, 0.07, 0.05, 0.28))
 
-	# Horse body follows movement direction; this is deliberately independent from aim_dir.
-	draw_set_transform(Vector2(0, 1), move_dir.angle(), Vector2(1.45, 1.0))
-	draw_circle(Vector2.ZERO, 12.0, Color("#75462e"))
-	draw_circle(Vector2(10, -1), 6.0, Color("#8d5b38"))
-	draw_circle(Vector2(15, -3), 4.0, Color("#4c3023"))
-	draw_line(Vector2(-5, 8), Vector2(-9, 15), Color("#3d2a20"), 3.0)
-	draw_line(Vector2(6, 8), Vector2(9, 15), Color("#3d2a20"), 3.0)
-	draw_line(Vector2(-7, -7), Vector2(-14, -12), Color("#2d241b"), 3.0)
-	draw_line(Vector2(4, -8), Vector2(8, -14), Color("#2d241b"), 3.0)
+	# The parked horse is drawn at its stored world position.
+	if mounted or horse_health > 0.0:
+		var horse_offset := Vector2.ZERO if mounted else to_local(parked_horse_position)
+		var horse_heading := move_dir if mounted else parked_horse_heading
+		draw_set_transform(horse_offset + Vector2(0, 1), horse_heading.angle(), Vector2(1.45, 1.0))
+		draw_circle(Vector2.ZERO, 12.0, Color("#75462e"))
+		draw_circle(Vector2(10, -1), 6.0, Color("#8d5b38"))
+		draw_circle(Vector2(15, -3), 4.0, Color("#4c3023"))
+		draw_line(Vector2(-5, 8), Vector2(-9, 15), Color("#3d2a20"), 3.0)
+		draw_line(Vector2(6, 8), Vector2(9, 15), Color("#3d2a20"), 3.0)
+		draw_line(Vector2(-7, -7), Vector2(-14, -12), Color("#2d241b"), 3.0)
+		draw_line(Vector2(4, -8), Vector2(8, -14), Color("#2d241b"), 3.0)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+		if not mounted:
+			draw_arc(horse_offset, remount_radius, 0.0, TAU, 32, Color(0.8, 0.9, 0.65, 0.4), 1.5)
+		draw_rect(Rect2(horse_offset + Vector2(-20, -35), Vector2(40, 4)), Color("#34291f"))
+		draw_rect(Rect2(horse_offset + Vector2(-20, -35), Vector2(40 * horse_health / maxf(max_horse_health, 1.0), 4)), Color("#c5a36b"))
 
 	# Rider torso and head.
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -269,5 +360,7 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 32.0, aim_dir.angle() - PI / 3.0, aim_dir.angle() + PI / 3.0, 24, guard_color, 4.0)
 	if guard_break > 0.0:
 		draw_arc(Vector2.ZERO, 34.0, 0.0, TAU, 32, Color("#e36a52"), 3.0)
+	if fall_timer > 0.0:
+		draw_arc(Vector2.ZERO, 28.0, 0.0, TAU, 24, Color("#e36a52"), 3.0)
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 15.0, Color(1.0, 0.4, 0.3, 0.35))
