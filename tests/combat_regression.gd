@@ -102,6 +102,17 @@ func _run() -> void:
 	rider.receive_hit(10.0, Vector2.LEFT, true)
 	check(not rider.is_cavalry and rider.lost_mount and rider.fall_timer > 0.0, "AI forced dismount")
 	check(rider.troop_type == "infantry" and rider.original_troop_type == "cavalry", "dismounted role and original group")
+	var charger: Variant = enemies[3]
+	var contact_dummy: Variant = allies[1]
+	charger.global_position = Vector2(1010, 700)
+	charger.velocity = Vector2(175, 0)
+	contact_dummy.global_position = Vector2(1025, 700)
+	var contact_hp: float = contact_dummy.health
+	check(charger._charge_contact(Vector2(990, 700), 125.0, 175.0), "swept charge contact")
+	check(contact_dummy.health < contact_hp, "charge contact damage")
+	check(is_equal_approx(charger.velocity.length(), 175.0 * 0.55), "charge slows attacker")
+	charger.velocity = Vector2(175, 0)
+	check(not charger._charge_contact(Vector2(990, 700), 125.0, 175.0), "charge cooldown prevents repeat")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
