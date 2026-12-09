@@ -30,11 +30,55 @@ var tactical_role: String = ""
 var tactical_offset: Vector2 = Vector2.ZERO
 var tactical_mode: String = ""
 var tactical_goal: Vector2 = Vector2.ZERO
+var windup_duration: float = 0.28
+var windup_left: float = 0.0
+var pending_target: Node2D
+var pending_ranged: bool = false
+var pending_direction: Vector2 = Vector2.RIGHT
+var pending_charge_bonus: float = 0.0
+var stagger: float = 0.0
+var gait_phase: float = 0.0
+
+func _cancel_attack() -> void:
+	windup_left = 0.0
+	pending_target = null
+
+func _begin_attack(victim: Node2D, ranged: bool) -> void:
+	if windup_left > 0.0 or attack_timer > 0.0 or stagger > 0.0 or routing or not is_instance_valid(victim) or not is_hostile(victim):
+		return
+	pending_target = victim
+	pending_ranged = ranged
+	pending_direction = global_position.direction_to(victim.global_position)
+	windup_left = windup_duration
+	pending_charge_bonus = 0.6 * clampf(velocity.length() / speed, 0.0, 1.0) * maxf(0.0, velocity.normalized().dot(pending_direction))
+	attack_timer = weapon_interval * randf_range(0.9, 1.1)
+
+func _advance_attack(delta: float) -> void:
+	if windup_left <= 0.0:
+		return
+	windup_left = maxf(0.0, windup_left - delta)
+	if windup_left > 0.0:
+		return
+	var victim := pending_target
+	pending_target = null
+	if routing or not is_instance_valid(victim) or not is_hostile(victim):
+		return
+	var offset := victim.global_position - global_position
+	if offset.length() > weapon_range:
+		return
+	if not pending_ranged and offset.length_squared() > 0.01 and pending_direction.dot(offset.normalized()) < 0.5:
+		return
+	_attack(victim, pending_ranged)
+	if troop_type == "cavalry" and order not in ["hold", "follow", "move"]:
+		disengage = 0.85
+		escape_direction = -pending_direction
+
 
 func apply_tactic(mode: String, goal: Vector2) -> void:
 	if routing or faction_id != 1:
 		return
 	if tactical_mode != mode:
+		_cancel_attack()
 		disengage = 0.0
 		decision_timer = 0.0
 	tactical_mode = mode
@@ -44,6 +88,7 @@ func apply_tactic(mode: String, goal: Vector2) -> void:
 func set_formation_order(value: String, goal: Vector2, offset: Vector2, heading: Vector2, kind: int) -> void:
 	if routing:
 		return
+	_cancel_attack()
 	order = value
 	hold_position = goal
 	formation_heading = heading
@@ -127,6 +172,13 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 			weapon_range = 260.0
 			weapon_damage = 12.0
 			weapon_interval = 1.4
+	match kind:
+		"infantry": windup_duration = 0.28
+		"spearman": windup_duration = 0.34
+		"archer": windup_duration = 0.48
+		"crossbow": windup_duration = 0.55
+		"cavalry": windup_duration = 0.24
+		"horse_archer": windup_duration = 0.38
 	orbit_sign = 1.0 if formation_slot.y >= 0.0 else -1.0
 	attack_timer = randf_range(0.1, 0.8)
 	decision_timer = randf_range(0.0, 0.2)
@@ -134,6 +186,7 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 func set_order(value: String, destination: Vector2 = Vector2.ZERO) -> void:
 	if routing:
 		return
+	_cancel_attack()
 	formation_kind = -1
 	formation_ready = false
 	order = value
@@ -150,7 +203,9 @@ func _physics_process(delta: float) -> void:
 	attack_timer = maxf(0.0, attack_timer - delta)
 	attack_flash = maxf(0.0, attack_flash - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
+	stagger = maxf(0.0, stagger - delta)
 	if routing:
+		_cancel_attack()
 		_route_step(delta)
 		return
 	morale_timer += delta
@@ -158,8 +213,10 @@ func _physics_process(delta: float) -> void:
 		_update_morale(morale_timer)
 		morale_timer = 0.0
 		if routing:
+			_cancel_attack()
 			_route_step(delta)
 			return
+	_advance_attack(delta)
 	decision_timer -= delta
 	disengage = maxf(0.0, disengage - delta)
 	if decision_timer <= 0.0 or not is_instance_valid(target) or not target.call("is_alive"):
@@ -183,7 +240,7 @@ func _physics_process(delta: float) -> void:
 		if global_position.distance_to(tactical_goal) > 30.0:
 			desired = global_position.direction_to(tactical_goal)
 		if is_instance_valid(target) and global_position.distance_to(target.global_position) <= attack_range and attack_timer <= 0.0:
-			_attack(target, ranged)
+			_begin_attack(target, ranged)
 	elif order == "retreat":
 		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
 	elif constrained and not formation_ready and global_position.distance_to(anchor) > 20.0:
@@ -195,10 +252,7 @@ func _physics_process(delta: float) -> void:
 		var distance := offset.length()
 		var toward := offset.normalized()
 		if distance <= attack_range and attack_timer <= 0.0 and disengage <= 0.0:
-			_attack(target, ranged)
-			if troop_type == "cavalry" and not constrained:
-				disengage = 0.85
-				escape_direction = -toward
+			_begin_attack(target, ranged)
 		if not constrained:
 			if troop_type == "horse_archer" or (order == "harass" and ranged):
 				desired = toward.orthogonal() * orbit_sign
@@ -215,7 +269,9 @@ func _physics_process(delta: float) -> void:
 	var steer := (desired + separation() * avoidance).limit_length(1.0)
 	if formation_ready:
 		steer = Vector2.ZERO
-	velocity = velocity.move_toward(steer * speed, (340.0 if is_cavalry else 650.0) * delta)
+	var motion_factor := 0.55 if stagger > 0.0 else (0.65 if windup_left > 0.0 and not is_cavalry else 1.0)
+	velocity = velocity.move_toward(steer * speed * motion_factor, (340.0 if is_cavalry else 650.0) * delta)
+	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	if velocity.length() > 8.0:
 		facing = velocity.normalized()
 	move_and_slide()
@@ -254,21 +310,21 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		arrow.configure(start, finish, 850.0, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
-		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 	else:
 		var damage := weapon_damage * (0.8 if morale < 40.0 else 1.0)
 		if troop_type == "spearman" and victim.get("troop_type") in ["cavalry", "horse_archer"]:
 			damage *= 1.65
 		if troop_type == "cavalry":
-			var alignment := maxf(0.0, velocity.normalized().dot(global_position.direction_to(victim.global_position)))
-			damage *= 1.0 + 0.6 * clampf(velocity.length() / speed, 0.0, 1.0) * alignment
+			damage *= 1.0 + pending_charge_bonus
 		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false)
-		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 
 func take_damage(amount: float) -> void:
 	if not is_alive():
 		return
 	var effective := maxf(0.0, amount - minf(armor, amount * 0.5))
+	if effective >= 18.0:
+		stagger = 0.16
+		_cancel_attack()
 	morale = maxf(0.0, morale - effective * 0.35)
 	super.take_damage(effective)
 	if is_alive() and morale < 20.0:
@@ -286,8 +342,8 @@ func _draw() -> void:
 		draw_circle(Vector2.ZERO, 10.0, body_color)
 		draw_circle(Vector2(9, -1), 5.0, trim_color)
 		draw_circle(Vector2(13, -3), 3.0, Color("#38251d"))
-		draw_line(Vector2(-4, 7), Vector2(-7, 13), Color("#34231b"), 2.5)
-		draw_line(Vector2(5, 7), Vector2(7, 13), Color("#34231b"), 2.5)
+		draw_line(Vector2(-4, 7), Vector2(-7 + sin(gait_phase) * 5.0, 13), Color("#34231b"), 2.5)
+		draw_line(Vector2(5, 7), Vector2(7 - sin(gait_phase) * 5.0, 13), Color("#34231b"), 2.5)
 		draw_circle(Vector2(-1, -2), 4.5, Color("#c49a70"))
 		draw_line(Vector2(-3, -6), Vector2(5, -6), Color("#30251d"), 2.5)
 	else:
@@ -310,7 +366,11 @@ func _draw() -> void:
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 14.0, Color(1.0, 0.85, 0.72, 0.35))
 
+	if windup_left > 0.0:
+		var ratio := 1.0 - windup_left / windup_duration
+		draw_arc(Vector2.ZERO, 22.0, -PI / 2.0, -PI / 2.0 + TAU * ratio, 20, Color("#efbd67"), 2.5)
+		draw_line(Vector2.ZERO, pending_direction * minf(weapon_range, 65.0), Color(1.0, 0.75, 0.3, 0.65), 2.0)
 	if attack_flash > 0.0:
-		draw_arc(Vector2.ZERO, 20.0, facing.angle() - 0.5, facing.angle() + 0.5, 12, Color("#f3d8a4"), 2.0)
+		draw_arc(Vector2.ZERO, minf(weapon_range, 65.0), pending_direction.angle() - 0.5, pending_direction.angle() + 0.5, 12, Color("#f3d8a4"), 2.0)
 	if troop_type in ["archer", "crossbow", "horse_archer"]:
 		draw_arc(Vector2(12, 0), 7.0, -1.1, 1.1, 12, trim_color, 2.0)
