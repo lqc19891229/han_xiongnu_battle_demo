@@ -40,6 +40,7 @@ var mounted: bool = true
 var parked_horse_position: Vector2 = Vector2.ZERO
 var parked_horse_heading: Vector2 = Vector2.RIGHT
 var fall_timer: float = 0.0
+var gait_phase: float = 0.0
 
 func mount_status() -> String:
 	if fall_timer > 0.0:
@@ -188,6 +189,7 @@ func _physics_process(delta: float) -> void:
 	if fall_timer > 0.0:
 		velocity = Vector2.ZERO
 	move_and_slide()
+	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	clamp_to_field()
 	hit_flash = maxf(0.0, hit_flash - delta)
 	attack_flash = maxf(0.0, attack_flash - delta)
@@ -306,8 +308,8 @@ func _draw() -> void:
 		draw_circle(Vector2.ZERO, 12.0, Color("#75462e"))
 		draw_circle(Vector2(10, -1), 6.0, Color("#8d5b38"))
 		draw_circle(Vector2(15, -3), 4.0, Color("#4c3023"))
-		draw_line(Vector2(-5, 8), Vector2(-9, 15), Color("#3d2a20"), 3.0)
-		draw_line(Vector2(6, 8), Vector2(9, 15), Color("#3d2a20"), 3.0)
+		draw_line(Vector2(-5, 8), Vector2(-9 + (sin(gait_phase) * 6.0 if mounted else 0.0), 15), Color("#3d2a20"), 3.0)
+		draw_line(Vector2(6, 8), Vector2(9 - (sin(gait_phase) * 6.0 if mounted else 0.0), 15), Color("#3d2a20"), 3.0)
 		draw_line(Vector2(-7, -7), Vector2(-14, -12), Color("#2d241b"), 3.0)
 		draw_line(Vector2(4, -8), Vector2(8, -14), Color("#2d241b"), 3.0)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
@@ -335,7 +337,19 @@ func _draw() -> void:
 			draw_circle(Vector2(25.0 + pull * 4.0, 0), 2.0, Color("#f4e5bd"))
 
 	else:
-		draw_line(Vector2.ZERO, Vector2(34 if weapon_index == 1 else 52, 0), Color("#e1d6be"), 3.0)
+		var weapon_angle := aim_dir.angle()
+		var weapon_length := 34.0 if weapon_index == 1 else 52.0
+		if attack_windup > 0.0 and attack_weapon != null:
+			var progress := 1.0 - attack_windup / maxf(float(attack_weapon.windup), 0.01)
+			weapon_angle = attack_direction.angle() + (-1.2 * progress if weapon_index == 1 else 0.0)
+			if weapon_index == 2:
+				weapon_length *= 1.0 - 0.35 * progress
+		elif attack_flash > 0.0 and attack_weapon != null:
+			var progress := 1.0 - attack_flash / 0.18
+			weapon_angle = attack_direction.angle() + (lerpf(-1.0, 1.0, progress) if weapon_index == 1 else 0.0)
+			weapon_length *= 1.0 if weapon_index == 1 else lerpf(1.5, 1.0, progress)
+		draw_set_transform(Vector2(4, -9), weapon_angle, Vector2.ONE)
+		draw_line(Vector2.ZERO, Vector2(weapon_length, 0), Color("#e1d6be"), 3.0)
 
 	# Selection marker and aim cue.
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
