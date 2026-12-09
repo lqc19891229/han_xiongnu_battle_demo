@@ -24,10 +24,10 @@ func armor_damage(amount: float, penetration: float = 0.0) -> float:
 	var incoming := maxf(amount, 0.0)
 	return incoming - minf(incoming * 0.5, armor * (1.0 - clampf(penetration, 0.0, 1.0)))
 
-func shield_damage(amount: float, source_direction: Vector2, forward: Vector2, ranged: bool) -> float:
+func shield_damage(amount: float, source_direction: Vector2, forward: Vector2, ranged: bool, bonus: float = 0.0) -> float:
 	if amount <= 0.0 or shield_health <= 0.0 or source_direction.length_squared() < 0.001 or forward.dot(source_direction.normalized()) < 0.5:
 		return amount
-	var absorbed := minf(shield_health, amount * (0.85 if ranged else 0.65))
+	var absorbed := minf(shield_health, amount * clampf((0.85 if ranged else 0.65) + bonus, 0.0, 1.0))
 	shield_health -= absorbed
 	shield_flash = 0.2
 	queue_redraw()
@@ -38,6 +38,12 @@ func _tick_impact(delta: float) -> void:
 	impact_cooldown = maxf(0.0, impact_cooldown - delta)
 	impact_flash = maxf(0.0, impact_flash - delta)
 	shield_flash = maxf(0.0, shield_flash - delta)
+
+func charge_resistance(source_direction: Vector2) -> float:
+	return 1.0
+
+func charge_damage_factor() -> float:
+	return 1.0
 
 func _charge_contact(previous: Vector2, minimum_speed: float, reference_speed: float) -> bool:
 	if impact_cooldown > 0.0 or not is_alive() or routing or velocity.length() < minimum_speed:
@@ -64,8 +70,9 @@ func _charge_contact(previous: Vector2, minimum_speed: float, reference_speed: f
 	var damage := lerpf(5.0, 14.0, clampf((velocity.length() - minimum_speed) / maxf(reference_speed - minimum_speed, 1.0), 0.0, 1.0))
 	impact_cooldown = 0.8
 	impact_flash = 0.2
-	victim.call("receive_hit", damage, -segment.normalized(), false)
-	velocity *= 0.55
+	var resistance: float = victim.call("charge_resistance", -segment.normalized())
+	victim.call("receive_hit", damage * charge_damage_factor() * resistance, -segment.normalized(), false)
+	velocity *= 0.55 if resistance >= 1.0 else 0.25
 	return true
 
 
