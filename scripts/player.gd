@@ -24,6 +24,10 @@ var move_dir: Vector2 = Vector2.RIGHT
 var aim_dir: Vector2 = Vector2.LEFT
 var stamina: float = 100.0
 var arrows: int = 40
+var reserve_arrows: int = 40
+var refill_left: float = 0.0
+var bow_weapon: Variant
+var stamina_recovery_delay: float = 0.0
 var is_drawing: bool = false
 var charge_time: float = 0.0
 var cooldown: float = 0.0
@@ -59,6 +63,7 @@ func _dismount(forced: bool) -> void:
 	horse_speed = 0.0
 	velocity = Vector2.ZERO
 	guarding = false
+	refill_left = 0.0
 	is_drawing = false
 	charge_time = 0.0
 	attack_windup = 0.0
@@ -142,16 +147,43 @@ func _ready() -> void:
 	horse_health = max_horse_health
 	configure_protection("lamellar", 4.0, 75.0)
 	add_to_group("player")
-	var saber: Variant = WEAPON_SCRIPT.new()
-	var spear: Variant = WEAPON_SCRIPT.new()
-	spear.display_name = "Spear"
-	spear.damage = 38.0
-	spear.reach = 86.0
-	spear.half_angle_degrees = 20.0
-	spear.cooldown = 0.66
-	spear.windup = 0.20
-	spear.penetration = 0.45
-	melee_weapons = [saber, spear]
+	bow_weapon = WEAPON_SCRIPT.profile("player_bow")
+	melee_weapons = [WEAPON_SCRIPT.profile("player_saber"), WEAPON_SCRIPT.profile("player_spear")]
+	arrows = bow_weapon.ammo_capacity
+	reserve_arrows = bow_weapon.ammo_capacity
+	max_charge_time = bow_weapon.charge_time
+	min_shot_range = bow_weapon.min_reach
+	max_shot_range = bow_weapon.reach
+
+func _spend_attack_stamina(cost: float) -> bool:
+	if stamina < cost:
+		return false
+	stamina -= cost
+	stamina_recovery_delay = 0.6
+	return true
+
+func _start_refill() -> void:
+	if refill_left > 0.0 or reload_cooldown > 0.0 or arrows >= int(bow_weapon.ammo_capacity) or reserve_arrows <= 0:
+		return
+	refill_left = 1.0
+	is_drawing = false
+	charge_time = 0.0
+
+func _advance_refill(delta: float) -> void:
+	if refill_left <= 0.0:
+		return
+	refill_left = maxf(0.0, refill_left - delta)
+	if refill_left <= 0.0:
+		var count := mini(reserve_arrows, maxi(0, int(bow_weapon.ammo_capacity) - arrows))
+		arrows += count
+		reserve_arrows -= count
+
+func ammo_status() -> String:
+	if refill_left > 0.0:
+		return "Refill %.1fs" % refill_left
+	if reload_cooldown > 0.0:
+		return "Nocking %.1fs" % reload_cooldown
+	return "Ready" if arrows > 0 else "Empty"
 
 func _physics_process(delta: float) -> void:
 	if health <= 0.0:
@@ -162,6 +194,7 @@ func _physics_process(delta: float) -> void:
 		return
 
 	_tick_impact(delta)
+	stamina_recovery_delay = maxf(0.0, stamina_recovery_delay - delta)
 	fall_timer = maxf(0.0, fall_timer - delta)
 	guard_break = maxf(0.0, guard_break - delta)
 	guard_flash = maxf(0.0, guard_flash - delta)
@@ -175,8 +208,9 @@ func _physics_process(delta: float) -> void:
 	if galloping:
 		current_speed = gallop_speed
 		stamina = maxf(0.0, stamina - 27.0 * delta)
-	elif not guarding and guard_break <= 0.0:
+	elif not guarding and guard_break <= 0.0 and stamina_recovery_delay <= 0.0 and not is_drawing and attack_windup <= 0.0:
 		stamina = minf(max_stamina, stamina + 17.0 * delta)
+	current_speed *= lerpf(0.7, 1.0, clampf(stamina / 25.0, 0.0, 1.0))
 	if mounted:
 		current_speed *= lerpf(0.5, 1.0, clampf(horse_health / maxf(max_horse_health, 1.0), 0.0, 1.0))
 	if fall_timer > 0.0:
@@ -220,6 +254,7 @@ func _physics_process(delta: float) -> void:
 
 	cooldown = maxf(0.0, cooldown - delta)
 	reload_cooldown = maxf(0.0, reload_cooldown - delta)
+	_advance_refill(delta)
 	if is_drawing:
 		charge_time = minf(max_charge_time, charge_time + delta)
 	queue_redraw()
@@ -238,7 +273,7 @@ func handle_battle_input(event: InputEvent) -> void:
 			if weapon_index != 0:
 				_start_melee()
 				return
-			if arrows > 0 and cooldown <= 0.0 and reload_cooldown <= 0.0 and not is_drawing:
+			if arrows > 0 and cooldown <= 0.0 and reload_cooldown <= 0.0 and refill_left <= 0.0 and not is_drawing and stamina >= float(bow_weapon.stamina_cost):
 				is_drawing = true
 				charge_time = 0.0
 		else:
@@ -249,14 +284,12 @@ func handle_battle_input(event: InputEvent) -> void:
 			if not (weapon_index != 0 and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)):
 				_toggle_mount()
 		elif event.keycode == KEY_Q and attack_windup <= 0.0 and not guarding and guard_break <= 0.0:
+			refill_left = 0.0
 			weapon_index = (weapon_index + 1) % 3
 			is_drawing = false
 			charge_time = 0.0
-		elif event.keycode == KEY_R and arrows < 40 and reload_cooldown <= 0.0 and not guarding and guard_break <= 0.0:
-			reload_cooldown = 1.0
-			arrows = 40
-			is_drawing = false
-			charge_time = 0.0
+		elif event.keycode == KEY_R and weapon_index == 0 and not guarding and guard_break <= 0.0:
+			_start_refill()
 	queue_redraw()
 
 func _shot_power() -> float:
@@ -272,7 +305,7 @@ func _shot_endpoint() -> Vector2:
 
 func _fire_arrow() -> void:
 	is_drawing = false
-	if arrows <= 0:
+	if arrows <= 0 or reload_cooldown > 0.0 or refill_left > 0.0 or not _spend_attack_stamina(float(bow_weapon.stamina_cost)):
 		charge_time = 0.0
 		return
 	var mouse_vector := get_global_mouse_position() - global_position
@@ -282,18 +315,21 @@ func _fire_arrow() -> void:
 	var origin := _shot_origin()
 	var endpoint := _shot_endpoint()
 	var arrow: Variant = ARROW_SCRIPT.new()
-	arrow.configure(origin, endpoint, lerpf(750.0, 1150.0, power), lerpf(18.0, 44.0, power), aim_dir, faction_id, 0.30)
+	arrow.configure(origin, endpoint, lerpf(float(bow_weapon.min_projectile_speed), float(bow_weapon.projectile_speed), power), lerpf(float(bow_weapon.min_damage), float(bow_weapon.damage), power), aim_dir, faction_id, bow_weapon.penetration)
 	get_parent().add_child(arrow)
 	arrow.global_position = origin
 	arrows -= 1
-	cooldown = 0.30
+	cooldown = bow_weapon.cooldown
+	reload_cooldown = bow_weapon.reload_time
 	charge_time = 0.0
 
 func weapon_name() -> String:
-	return "Composite Bow" if weapon_index == 0 else str(melee_weapons[weapon_index - 1].display_name)
+	return str(bow_weapon.display_name) if weapon_index == 0 else str(melee_weapons[weapon_index - 1].display_name)
 
 func _start_melee() -> void:
-	if cooldown > 0.0 or attack_windup > 0.0:
+	if cooldown > 0.0 or attack_windup > 0.0 or refill_left > 0.0:
+		return
+	if not _spend_attack_stamina(float(melee_weapons[weapon_index - 1].stamina_cost)):
 		return
 	var mouse_vector := get_global_mouse_position() - global_position
 	if mouse_vector.length() > 4.0:
