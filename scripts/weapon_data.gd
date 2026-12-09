@@ -1,6 +1,7 @@
 extends Resource
 @export var display_name: String = "Ring-pommel saber"
 @export var damage: float = 30.0
+@export var penetration: float = 0.10
 @export var reach: float = 55.0
 @export var half_angle_degrees: float = 65.0
 @export var cooldown: float = 0.48

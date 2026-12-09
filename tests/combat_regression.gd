@@ -58,6 +58,8 @@ func _run() -> void:
 			check(ally.get("order") == "harass", "ranged group command")
 		else:
 			check(ally.get("order") == "hold", "other groups unchanged")
+	# Preserve legacy unarmored weapon-guard checks.
+	player.configure_protection("unarmored", 0.0, 0.0)
 	player.weapon_index = 1
 	player.guarding = true
 	player.aim_dir = Vector2.RIGHT
@@ -113,6 +115,15 @@ func _run() -> void:
 	check(is_equal_approx(charger.velocity.length(), 175.0 * 0.55), "charge slows attacker")
 	charger.velocity = Vector2(175, 0)
 	check(not charger._charge_contact(Vector2(990, 700), 125.0, 175.0), "charge cooldown prevents repeat")
+	player.configure_protection("lamellar", 4.0, 75.0)
+	check(is_equal_approx(player.armor_damage(20.0, 0.0), 16.0), "armor reduces damage")
+	check(is_equal_approx(player.armor_damage(20.0, 0.5), 18.0), "penetration ignores part of armor")
+	check(is_equal_approx(player.shield_damage(20.0, Vector2.RIGHT, Vector2.RIGHT, true), 3.0), "front shield blocks arrows")
+	check(is_equal_approx(player.shield_health, 58.0), "shield durability decreases")
+	check(is_equal_approx(player.shield_damage(20.0, Vector2.LEFT, Vector2.RIGHT, true), 20.0), "rear hit bypasses shield")
+	player.shield_health = 2.0
+	check(is_equal_approx(player.shield_damage(20.0, Vector2.RIGHT, Vector2.RIGHT, false), 18.0), "shield break passes overflow")
+	check(is_zero_approx(player.shield_health), "shield broken")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)

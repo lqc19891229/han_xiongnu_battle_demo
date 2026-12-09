@@ -11,8 +11,9 @@ var travelled: float = 0.0
 var total_distance: float = 0.0
 var stuck: bool = false
 var fade_time: float = 1.5
+var penetration: float = 0.30
 
-func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: float, shot_direction: Vector2, shooter_faction: int = 0) -> void:
+func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: float, shot_direction: Vector2, shooter_faction: int = 0, shot_penetration: float = 0.30) -> void:
 	faction_id = shooter_faction
 	origin = start
 	endpoint = finish
@@ -20,6 +21,7 @@ func configure(start: Vector2, finish: Vector2, shot_speed: float, shot_damage: 
 	total_distance = start.distance_to(finish)
 	speed = shot_speed
 	damage = shot_damage
+	penetration = shot_penetration
 
 func _ready() -> void:
 	add_to_group("battle_projectiles")
@@ -65,7 +67,7 @@ func _physics_process(delta: float) -> void:
 
 	if best_enemy != null:
 		global_position = previous + segment * best_t
-		best_enemy.call("receive_hit", damage, -direction, true)
+		best_enemy.call("receive_hit", damage, -direction, true, penetration)
 		height = 0.0
 		stuck = true
 		fade_time = 0.65

@@ -416,7 +416,7 @@ func _process(_delta: float) -> void:
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
 	top_label.text += "\nFormation: " + _formation_label() + "\nEnemy: " + enemy_tactic
 	player_label.text = "%s\nHealth: %d / 100 | Horse: %d / %d\nStamina: %d / 100 | Speed: %d" % [player.mount_status(), roundi(player.health), roundi(player.horse_health), roundi(player.max_horse_health), roundi(player.stamina), roundi(player.horse_speed)]
-	player_label.text += "\n" + player.defense_status()
+	player_label.text += "\n" + player.defense_status() + " | Shield: %d/%d" % [roundi(player.shield_health), roundi(player.max_shield_health)]
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
 	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]
 	if not battle_finished and (player.health <= 0.0 or enemies - xiongnu_routing == 0):
