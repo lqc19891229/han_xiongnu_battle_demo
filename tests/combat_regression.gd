@@ -163,6 +163,18 @@ func _run() -> void:
 	battle._update_formations(0.0)
 	check(not wall[0].call("formation_effect_active"), "broken formation loses effect")
 	check(is_equal_approx(float(wall[0].get("morale")), 92.0), "formation break morale shock")
+	var square: Array[Node2D] = [allies[10], allies[11], allies[12]]
+	battle._assign_formation(square, "hold", Vector2(-100, -300), Vector2.RIGHT, 2)
+	for soldier in square:
+		soldier.global_position = soldier.get("hold_position")
+		soldier.set("morale", 100.0)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(is_equal_approx(float(square[0].call("charge_resistance", Vector2.RIGHT)), 0.45), "formed spear square resists charge")
+	square[1].set("routing", true)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(is_equal_approx(float(square[0].call("charge_resistance", Vector2.RIGHT)), 1.0), "undersized square loses resistance")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
