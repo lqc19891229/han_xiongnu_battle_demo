@@ -65,7 +65,7 @@ func _physics_process(delta: float) -> void:
 
 	if best_enemy != null:
 		global_position = previous + segment * best_t
-		best_enemy.call("take_damage", damage)
+		best_enemy.call("receive_hit", damage, -direction, true)
 		height = 0.0
 		stuck = true
 		fade_time = 0.65
