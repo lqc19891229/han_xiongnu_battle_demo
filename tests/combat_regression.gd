@@ -76,6 +76,22 @@ func _run() -> void:
 	player.receive_hit(20.0, Vector2.LEFT, true)
 	check(not player.mounted and player.fall_timer > 0.0, "forced dismount")
 	check(is_equal_approx(player.health, 80.0), "mount overflow transferred")
+	var attacker: Variant = enemies[1]
+	var dummy: Variant = allies[0]
+	attacker.global_position = Vector2(0, 0)
+	dummy.global_position = Vector2(20, 0)
+	attacker.attack_timer = 0.0
+	var initial_hp: float = dummy.health
+	attacker._begin_attack(dummy, false)
+	check(is_equal_approx(dummy.health, initial_hp), "windup does not deal immediate damage")
+	dummy.global_position = Vector2(500, 0)
+	attacker._advance_attack(1.0)
+	check(is_equal_approx(dummy.health, initial_hp), "out of range attack misses")
+	dummy.global_position = Vector2(20, 0)
+	attacker.attack_timer = 0.0
+	attacker._begin_attack(dummy, false)
+	attacker._advance_attack(1.0)
+	check(dummy.health < initial_hp, "in range attack resolves")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
