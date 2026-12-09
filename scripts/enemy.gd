@@ -60,6 +60,10 @@ func _lose_mount() -> void:
 	_cancel_attack()
 	attack_timer = maxf(attack_timer, fall_timer)
 	morale = maxf(0.0, morale - 15.0)
+	if morale < 20.0:
+		routing = true
+		order = "route"
+		target = null
 	if original_troop_type == "horse_archer":
 		troop_type = "archer"
 		weapon_range = 260.0
