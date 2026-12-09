@@ -20,6 +20,47 @@ var weapon_damage: float = 9.0
 var weapon_interval: float = 1.05
 var armor: float = 0.0
 var escape_direction: Vector2 = Vector2.RIGHT
+var morale: float = 100.0
+var morale_timer: float = 0.0
+
+func _update_morale(elapsed: float) -> void:
+	var friends := 0
+	var foes := 0
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if unit == self or not unit.call("is_alive") or unit.get("routing"):
+			continue
+		if global_position.distance_squared_to((unit as Node2D).global_position) > 220.0 * 220.0:
+			continue
+		if unit.get("faction_id") == faction_id:
+			friends += 1
+		else:
+			foes += 1
+	var battle := get_parent()
+	var losses: float = float(battle.call("team_losses", faction_id))
+	var health_ratio := health / max_health
+	var pressure := clampf(float(foes - friends) * 4.0, 0.0, 32.0)
+	var commander_bonus := 0.0
+	if faction_id == 0 and is_instance_valid(leader) and leader.call("is_alive") and global_position.distance_to(leader.global_position) < 220.0:
+		commander_bonus = 12.0
+	var goal := clampf(100.0 - (1.0 - health_ratio) * 60.0 - losses / 30.0 * 65.0 - pressure + commander_bonus, 0.0, 100.0)
+	morale = move_toward(morale, goal, (18.0 if goal < morale else 8.0) * elapsed)
+	if morale < 20.0:
+		routing = true
+		target = null
+		order = "route"
+		disengage = 0.0
+
+func _route_step(delta: float) -> void:
+	var exit_direction := Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
+	var steer := (exit_direction + separation() * 0.35).normalized()
+	velocity = velocity.move_toward(steer * speed * 1.15, 650.0 * delta)
+	facing = velocity.normalized()
+	move_and_slide()
+	clamp_to_field()
+	if (faction_id == 0 and global_position.x <= -1395.0) or (faction_id == 1 and global_position.x >= 1395.0):
+		get_parent().call("record_casualty", faction_id, true)
+		queue_free()
+	queue_redraw()
 
 func configure(team: int, kind: String, commander: Node2D, formation_slot: Vector2) -> void:
 	faction_id = team
@@ -60,6 +101,8 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	decision_timer = randf_range(0.0, 0.2)
 
 func set_order(value: String, destination: Vector2 = Vector2.ZERO) -> void:
+	if routing:
+		return
 	order = value
 	hold_position = destination + slot if value == "move" else global_position
 	disengage = 0.0
@@ -74,6 +117,16 @@ func _physics_process(delta: float) -> void:
 	attack_timer = maxf(0.0, attack_timer - delta)
 	attack_flash = maxf(0.0, attack_flash - delta)
 	hit_flash = maxf(0.0, hit_flash - delta)
+	if routing:
+		_route_step(delta)
+		return
+	morale_timer += delta
+	if morale_timer >= 0.5:
+		_update_morale(morale_timer)
+		morale_timer = 0.0
+		if routing:
+			_route_step(delta)
+			return
 	decision_timer -= delta
 	disengage = maxf(0.0, disengage - delta)
 	if decision_timer <= 0.0 or not is_instance_valid(target) or not target.call("is_alive"):
@@ -140,12 +193,12 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		var arrow_direction := start.direction_to(aim)
 		var finish := start + arrow_direction * minf(start.distance_to(aim), 330.0)
 		var arrow: Variant = ARROW_SCRIPT.new()
-		arrow.configure(start, finish, 850.0, weapon_damage, arrow_direction, faction_id)
+		arrow.configure(start, finish, 850.0, weapon_damage * (0.8 if morale < 40.0 else 1.0), arrow_direction, faction_id)
 		get_parent().add_child(arrow)
 		arrow.global_position = start
 		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 	else:
-		var damage := weapon_damage
+		var damage := weapon_damage * (0.8 if morale < 40.0 else 1.0)
 		if troop_type == "spearman" and victim.get("troop_type") in ["cavalry", "horse_archer"]:
 			damage *= 1.65
 		if troop_type == "cavalry":
@@ -155,7 +208,15 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 
 func take_damage(amount: float) -> void:
-	super.take_damage(maxf(0.0, amount - minf(armor, amount * 0.5)))
+	if not is_alive():
+		return
+	var effective := maxf(0.0, amount - minf(armor, amount * 0.5))
+	morale = maxf(0.0, morale - effective * 0.35)
+	super.take_damage(effective)
+	if is_alive() and morale < 20.0:
+		routing = true
+		order = "route"
+		target = null
 
 func _draw() -> void:
 	# Ground shadow.
@@ -181,6 +242,11 @@ func _draw() -> void:
 	var bar_width := 25.0
 	draw_rect(Rect2(-bar_width / 2.0, -25.0, bar_width, 3.0), Color(0.12, 0.08, 0.06, 0.85), true)
 	draw_rect(Rect2(-bar_width / 2.0, -25.0, bar_width * clampf(health / max_health, 0.0, 1.0), 3.0), body_color, true)
+	var morale_color := Color("#82bc78") if morale >= 70.0 else (Color("#d6b759") if morale >= 40.0 else Color("#e47748"))
+	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width, 3.0), Color("#34291f"))
+	draw_rect(Rect2(-bar_width / 2.0, -30.0, bar_width * morale / 100.0, 3.0), morale_color)
+	if routing:
+		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color("#efbd67"), 2.0)
 	if hit_flash > 0.0:
 		draw_circle(Vector2.ZERO, 14.0, Color(1.0, 0.85, 0.72, 0.35))
 

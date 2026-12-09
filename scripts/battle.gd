@@ -12,6 +12,17 @@ var weapon_label: Label
 var help_label: Label
 var result_label: Label
 var battle_finished: bool = false
+var dead: Array[int] = [0, 0]
+var escaped: Array[int] = [0, 0]
+
+func record_casualty(team: int, fled: bool) -> void:
+	if fled:
+		escaped[team] += 1
+	else:
+		dead[team] += 1
+
+func team_losses(team: int) -> int:
+	return dead[team] + escaped[team]
 var selected_group: int = 0
 var group_orders: Array[String] = ["Charge", "Charge", "Charge", "Charge"]
 var command_names: Array[String] = ["All", "Infantry", "Ranged", "Cavalry"]
@@ -85,7 +96,7 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
 
-	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(310, 104))
+	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(350, 145))
 	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nHan 30 vs Xiongnu 30", 17)
 
 	var player_panel := _make_panel(root, Vector2(18, 585), Vector2(300, 112))
@@ -98,8 +109,8 @@ func _build_hud() -> void:
 	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
 
 	result_label = Label.new()
-	result_label.position = Vector2(430, 275)
-	result_label.size = Vector2(420, 80)
+	result_label.position = Vector2(290, 255)
+	result_label.size = Vector2(700, 150)
 	result_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	result_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	result_label.add_theme_font_size_override("font_size", 28)
@@ -167,19 +178,25 @@ func _process(_delta: float) -> void:
 		return
 	var allies := 0
 	var enemies := 0
+	var han_routing := 0
+	var xiongnu_routing := 0
 	for unit in get_tree().get_nodes_in_group("battle_units"):
 		if not unit.call("is_alive"):
 			continue
 		if unit.get("faction_id") == 0:
 			allies += 1
+			if unit.get("routing"):
+				han_routing += 1
 		else:
 			enemies += 1
-	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nGroup: %s | Order: %s" % [allies, enemies, command_names[selected_group], group_orders[selected_group]]
+			if unit.get("routing"):
+				xiongnu_routing += 1
+	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
 	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
 	player_label.text += "\n" + player.defense_status()
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
 	weapon_label.text = "%s (Q)\nArrows: %d / 40\nDraw: %d%%" % [player.weapon_name(), player.arrows, draw_percent]
-	if not battle_finished and (player.health <= 0.0 or enemies == 0):
+	if not battle_finished and (player.health <= 0.0 or enemies - xiongnu_routing == 0):
 		battle_finished = true
 		player.is_drawing = false
 		player.guarding = false
@@ -190,8 +207,8 @@ func _process(_delta: float) -> void:
 		player.queue_redraw()
 		for arrow in get_tree().get_nodes_in_group("battle_projectiles"):
 			arrow.queue_free()
-		var outcome := "VICTORY" if enemies == 0 and player.health > 0.0 else "DEFEAT"
-		result_label.text = "%s\nHan losses: %d | Xiongnu losses: %d\nPress F5 to restart" % [outcome, 30 - allies, 30 - enemies]
+		var outcome := "VICTORY" if enemies - xiongnu_routing == 0 and player.health > 0.0 else "DEFEAT"
+		result_label.text = "%s\nHan: dead %d | escaped %d | routing %d\nXiongnu: dead %d | escaped %d | routing %d\nPress F5 to restart" % [outcome, dead[0], escaped[0], han_routing, dead[1], escaped[1], xiongnu_routing]
 
 func _draw() -> void:
 	draw_rect(Rect2(-3000, -3000, 6000, 6000), Color("#777447"), true)
