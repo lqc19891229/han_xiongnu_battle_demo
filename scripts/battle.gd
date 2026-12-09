@@ -70,13 +70,11 @@ func _update_enemy_tactics(delta: float) -> void:
 		advance = Vector2.LEFT
 	var side := advance.orthogonal()
 	var next_phase := enemy_phase
-	if average_morale < 35.0 or (xiongnu.size() <= 10 and han.size() > xiongnu.size() * 1.5):
+	if enemy_phase == "regroup":
+		if (average_morale >= 48.0 and enemy_phase_time >= 5.0) or enemy_phase_time >= 12.0:
+			next_phase = "assault"
+	elif enemy_phase_time >= 8.0 and (average_morale < 35.0 or (xiongnu.size() <= 10 and han.size() > xiongnu.size() * 1.5)):
 		next_phase = "regroup"
-	elif enemy_phase == "regroup":
-		if average_morale >= 48.0 and enemy_phase_time >= 5.0:
-			next_phase = "assault"
-		elif enemy_phase_time >= 12.0:
-			next_phase = "assault"
 	elif enemy_phase == "probe" and (tactic_elapsed >= 14.0 or han.size() <= 24 or enemy_center.distance_to(han_center) < 240.0):
 		next_phase = "assault"
 	if next_phase != enemy_phase:
