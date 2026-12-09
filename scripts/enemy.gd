@@ -186,8 +186,10 @@ func _physics_process(delta: float) -> void:
 			_attack(target, ranged)
 	elif order == "retreat":
 		desired = Vector2.LEFT if faction_id == 0 else Vector2.RIGHT
-	elif constrained and global_position.distance_to(anchor) > 20.0:
+	elif constrained and not formation_ready and global_position.distance_to(anchor) > 20.0:
 		desired = global_position.direction_to(anchor)
+	elif not constrained and troop_type == "cavalry" and disengage > 0.0:
+		desired = escape_direction
 	elif is_instance_valid(target):
 		var offset := target.global_position - global_position
 		var distance := offset.length()
@@ -201,8 +203,6 @@ func _physics_process(delta: float) -> void:
 			if troop_type == "horse_archer" or (order == "harass" and ranged):
 				desired = toward.orthogonal() * orbit_sign
 				desired += toward * clampf((distance - 220.0) / 75.0, -1.0, 1.0)
-			elif disengage > 0.0:
-				desired = escape_direction
 			elif ranged and distance < attack_range * 0.45:
 				desired = -toward
 			elif distance > attack_range * 0.85:
