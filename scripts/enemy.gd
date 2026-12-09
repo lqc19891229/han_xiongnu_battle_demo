@@ -26,6 +26,59 @@ var formation_kind: int = -1
 var formation_heading: Vector2 = Vector2.RIGHT
 var follow_offset: Vector2 = Vector2.ZERO
 var formation_ready: bool = false
+var formation_id: int = 0
+var formation_integrity: float = 0.0
+var wedge_charge: bool = false
+
+func formation_in_position() -> bool:
+	if formation_id <= 0 or not is_alive() or routing or fall_timer > 0.0 or stagger > 0.0 or morale < 40.0:
+		return false
+	if order not in ["hold", "move", "follow"]:
+		return false
+	var anchor := hold_position
+	if order == "follow" and is_instance_valid(leader):
+		var heading: Vector2 = leader.get("move_dir")
+		anchor = leader.global_position + follow_offset.rotated(heading.angle())
+	return global_position.distance_to(anchor.clamp(Vector2(-1370, -870), Vector2(1370, 870))) <= 22.0
+
+func formation_break_shock() -> void:
+	morale = maxf(0.0, morale - 8.0)
+
+func _formation_neighbors(kind: String, radius: float = 95.0) -> int:
+	if formation_id <= 0:
+		return 0
+	var count := 0
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if unit == self or unit.get("faction_id") != faction_id or unit.is_in_group("player") or not unit.call("is_alive") or unit.get("routing"):
+			continue
+		if int(unit.get("formation_id")) != formation_id or global_position.distance_squared_to((unit as Node2D).global_position) > radius * radius:
+			continue
+		if kind == "wedge":
+			if unit.get("wedge_charge") and unit.get("is_cavalry") and float(unit.get("morale")) >= 40.0 and float(unit.get("fall_timer")) <= 0.0 and float(unit.get("stagger")) <= 0.0:
+				count += 1
+		elif unit.call("formation_in_position"):
+			if kind == "shield" and float(unit.get("shield_health")) > 0.0:
+				count += 1
+			elif kind == "spear" and unit.get("troop_type") == "spearman":
+				count += 1
+			elif kind == "any":
+				count += 1
+	return count
+
+func formation_effect_active() -> bool:
+	return formation_integrity >= 0.7 and formation_in_position() and _formation_neighbors("any") >= 2
+
+func charge_resistance(source_direction: Vector2) -> float:
+	if formation_kind == 2 and troop_type == "spearman" and order in ["hold", "move"] and formation_effect_active() and _formation_neighbors("spear") >= 1:
+		# Square defends all sides; no bonus while moving or scattered.
+		return 0.45
+	return 1.0
+
+func charge_damage_factor() -> float:
+	if wedge_charge and not routing and fall_timer <= 0.0 and is_cavalry and troop_type == "cavalry" and morale >= 40.0 and stagger <= 0.0 and _formation_neighbors("wedge", 125.0) >= 2:
+		return 1.25
+	return 1.0
+
 var tactical_role: String = ""
 var tactical_offset: Vector2 = Vector2.ZERO
 var tactical_mode: String = ""
@@ -103,8 +156,8 @@ func receive_hit(amount: float, source_direction: Vector2, ranged: bool = false,
 		return
 	var incoming := amount
 	if not routing and fall_timer <= 0.0 and stagger <= 0.0 and windup_left <= 0.0 and order != "retreat":
-		var defense_facing := formation_heading if formation_ready else facing
-		incoming = shield_damage(incoming, source_direction, defense_facing, ranged)
+		var defense_facing := formation_heading if formation_in_position() else facing
+		incoming = shield_damage(incoming, source_direction, defense_facing, ranged, 0.15 if formation_kind == 1 and formation_effect_active() and _formation_neighbors("shield") >= 1 else 0.0)
 	if not is_cavalry:
 		_apply_rider_damage(armor_damage(incoming, penetration))
 		return
@@ -172,6 +225,7 @@ func set_formation_order(value: String, goal: Vector2, offset: Vector2, heading:
 	hold_position = goal
 	formation_heading = heading
 	formation_kind = kind
+	wedge_charge = false
 	formation_ready = false
 	disengage = 0.0
 	if value == "follow" and is_instance_valid(leader):
@@ -242,11 +296,15 @@ func configure(team: int, kind: String, commander: Node2D, formation_slot: Vecto
 	attack_timer = randf_range(0.1, 0.8)
 	decision_timer = randf_range(0.0, 0.2)
 
-func set_order(value: String, destination: Vector2 = Vector2.ZERO) -> void:
+func set_order(value: String, destination: Vector2 = Vector2.ZERO, coordinated_charge: bool = false) -> void:
 	if routing:
 		return
 	_cancel_attack()
-	formation_kind = -1
+	wedge_charge = value == "charge" and coordinated_charge and formation_kind == 3 and is_cavalry and troop_type == "cavalry"
+	if not wedge_charge:
+		formation_id = 0
+		formation_integrity = 0.0
+		formation_kind = -1
 	formation_ready = false
 	order = value
 	hold_position = destination + slot if value == "move" else global_position
@@ -339,6 +397,8 @@ func _physics_process(delta: float) -> void:
 	if formation_ready:
 		steer = Vector2.ZERO
 	var motion_factor := (0.55 if stagger > 0.0 else (0.65 if windup_left > 0.0 and not is_cavalry else 1.0)) * lerpf(0.7, 1.0, clampf(combat_stamina / 25.0, 0.0, 1.0))
+	if formation_kind in [1, 2] and constrained:
+		motion_factor *= 0.85
 	velocity = velocity.move_toward(steer * speed * mount_speed_factor() * motion_factor, (340.0 if is_cavalry else 650.0) * delta)
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	if velocity.length() > 8.0:
@@ -393,8 +453,10 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		var damage := weapon_damage * (0.8 if morale < 40.0 else 1.0)
 		if troop_type == "spearman" and victim.get("troop_type") in ["cavalry", "horse_archer"]:
 			damage *= 1.65
+			if charge_resistance(Vector2.ZERO) < 1.0:
+				damage *= 1.25
 		if troop_type == "cavalry":
-			damage *= 1.0 + pending_charge_bonus
+			damage *= (1.0 + pending_charge_bonus) * charge_damage_factor()
 		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false, active_weapon.penetration)
 
 func take_damage(amount: float) -> void:
@@ -454,6 +516,8 @@ func _draw() -> void:
 		draw_arc(Vector2.ZERO, 25.0, 0.0, TAU, 24, Color("#efbd67"), 2.0)
 	if routing:
 		draw_arc(Vector2.ZERO, 17.0, 0.0, TAU, 20, Color("#efbd67"), 2.0)
+	if formation_ready and formation_integrity >= 0.7:
+		draw_arc(Vector2.ZERO, 18.0, 0.0, TAU, 20, Color("#e8d19a"), 1.5)
 	if formation_ready and not routing:
 		draw_arc(Vector2.ZERO, 15.0, 0.0, TAU, 18, Color("#a8d6ae"), 1.0)
 	if hit_flash > 0.0:

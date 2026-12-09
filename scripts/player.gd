@@ -237,8 +237,9 @@ func _physics_process(delta: float) -> void:
 		velocity = Vector2.ZERO
 	var previous := global_position
 	move_and_slide()
+	var before_impact := velocity.length()
 	if mounted and galloping and _charge_contact(previous, 200.0, gallop_speed):
-		horse_speed *= 0.55
+		horse_speed *= velocity.length() / maxf(before_impact, 1.0)
 	gait_phase = fmod(gait_phase + velocity.length() * delta * 0.07, TAU)
 	clamp_to_field()
 	hit_flash = maxf(0.0, hit_flash - delta)

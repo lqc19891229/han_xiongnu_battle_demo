@@ -36,6 +36,65 @@ var enemy_tactic: String = "Deploy"
 var enemy_phase: String = "probe"
 var enemy_phase_time: float = 0.0
 var reserve_released: bool = false
+var formation_serial: int = 0
+var formation_timer: float = 0.0
+var formations: Dictionary = {}
+
+func _update_formations(delta: float) -> void:
+	formation_timer -= delta
+	if formation_timer > 0.0:
+		return
+	formation_timer = 0.5
+	var cohorts: Dictionary = {}
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if unit == player or unit.get("faction_id") != 0 or not unit.call("is_alive") or unit.get("routing"):
+			continue
+		var id: int = unit.get("formation_id")
+		if id <= 0 or unit.get("wedge_charge"):
+			continue
+		if not cohorts.has(id):
+			cohorts[id] = []
+		cohorts[id].append(unit)
+	for id in formations.keys():
+		if not cohorts.has(id):
+			formations.erase(id)
+			continue
+		var state: Dictionary = formations[id]
+		var members: Array[Node2D] = []
+		for unit in cohorts[id]:
+			members.append(unit as Node2D)
+		var ready := 0
+		for unit in members:
+			if unit.call("formation_in_position"):
+				ready += 1
+		var integrity := float(ready) / float(maxi(1, int(state.count)))
+		if bool(state.established) and integrity < 0.4:
+			for unit in members:
+				unit.call("formation_break_shock")
+			state.established = false
+		elif integrity >= 0.7 and members.size() >= 3:
+			state.established = true
+		for unit in members:
+			unit.set("formation_integrity", integrity)
+		# Compact the surviving static/follow slots after losses, not every frame.
+		if members.size() < int(state.count):
+			var center: Vector2 = state.center
+			var heading: Vector2 = state.heading
+			if state.order == "follow":
+				heading = player.move_dir
+				center = player.global_position + Vector2(state.follow_center).rotated(heading.angle())
+			_assign_formation(members, str(state.order), center, heading, int(state.kind), int(id), false)
+
+func _selected_integrity() -> String:
+	var units := _selected_units()
+	var total := 0.0
+	var count := 0
+	for unit in units:
+		if int(unit.get("formation_id")) > 0 and not unit.get("wedge_charge"):
+			total += float(unit.get("formation_integrity"))
+			count += 1
+	return "%d%%" % roundi(total / float(count) * 100.0) if count > 0 else "--"
+
 
 func _update_enemy_tactics(delta: float) -> void:
 	tactic_elapsed += delta
@@ -175,7 +234,7 @@ func _formation_label() -> String:
 	var kind := group_formations[selected_group]
 	return "Mixed" if kind < 0 else formation_names[kind]
 
-func _assign_formation(units: Array[Node2D], order: String, center: Vector2, heading: Vector2, kind: int) -> void:
+func _assign_formation(units: Array[Node2D], order: String, center: Vector2, heading: Vector2, kind: int, cohort_id: int = 0, preview: bool = true) -> void:
 	var slots := _formation_slots(kind, units.size())
 	if slots.is_empty():
 		return
@@ -187,6 +246,11 @@ func _assign_formation(units: Array[Node2D], order: String, center: Vector2, hea
 		low = low.min(offset)
 		high = high.max(offset)
 	center = center.clamp(Vector2(-1370, -870) - low, Vector2(1370, 870) - high)
+	if cohort_id == 0:
+		formation_serial += 1
+		cohort_id = formation_serial
+	var established := false
+	formations[cohort_id] = {"count": units.size(), "center": center, "heading": heading, "kind": kind, "order": order, "established": established, "follow_center": (center - player.global_position).rotated(-heading.angle())}
 	for local_slot in slots:
 		var offset := local_slot.rotated(heading.angle())
 		var goal := center + offset
@@ -199,7 +263,10 @@ func _assign_formation(units: Array[Node2D], order: String, center: Vector2, hea
 				best_distance = distance
 		var unit: Node2D = remaining.pop_at(best)
 		unit.call("set_formation_order", order, goal, offset, heading, kind)
-		formation_preview.append(goal)
+		unit.set("formation_id", cohort_id)
+		unit.set("formation_integrity", 0.0)
+		if preview:
+			formation_preview.append(goal)
 
 
 func _ready() -> void:
@@ -265,8 +332,13 @@ func _issue_order(order: String) -> void:
 	if units.is_empty():
 		return
 	if order not in ["follow", "move", "hold"]:
+		var wedge_units: Array[Node2D] = []
+		if order == "charge":
+			for unit in units:
+				if unit.get("formation_kind") == 3 and unit.get("is_cavalry") and unit.get("troop_type") == "cavalry" and unit.call("formation_effect_active"):
+					wedge_units.append(unit)
 		for unit in units:
-			unit.call("set_order", order, get_global_mouse_position())
+			unit.call("set_order", order, get_global_mouse_position(), unit in wedge_units)
 		formation_preview.clear()
 		queue_redraw()
 		return
@@ -398,6 +470,7 @@ func _process(_delta: float) -> void:
 		return
 	if not battle_finished and player.health > 0.0:
 		_update_enemy_tactics(_delta)
+		_update_formations(_delta)
 	var allies := 0
 	var enemies := 0
 	var han_routing := 0
@@ -414,7 +487,7 @@ func _process(_delta: float) -> void:
 			if unit.get("routing"):
 				xiongnu_routing += 1
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
-	top_label.text += "\nFormation: " + _formation_label() + "\nEnemy: " + enemy_tactic
+	top_label.text += "\nFormation: " + _formation_label() + " | " + _selected_integrity() + "\nEnemy: " + enemy_tactic
 	player_label.text = "%s\nHealth: %d / 100 | Horse: %d / %d\nStamina: %d / 100 | Speed: %d" % [player.mount_status(), roundi(player.health), roundi(player.horse_health), roundi(player.max_horse_health), roundi(player.stamina), roundi(player.horse_speed)]
 	player_label.text += "\n" + player.defense_status() + " | Shield: %d/%d" % [roundi(player.shield_health), roundi(player.max_shield_health)]
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)

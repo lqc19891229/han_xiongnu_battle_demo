@@ -147,6 +147,34 @@ func _run() -> void:
 	check(player.arrows == 35 and player.refill_left > 0.0, "refill delayed")
 	player._advance_refill(1.0)
 	check(player.arrows == 38 and player.reserve_arrows == 0, "refill conserves total ammo")
+	var wall: Array[Node2D] = [allies[0], allies[1], allies[2]]
+	battle._assign_formation(wall, "hold", Vector2(-100, 300), Vector2.RIGHT, 1)
+	for soldier in wall:
+		soldier.global_position = soldier.get("hold_position")
+		soldier.set("morale", 100.0)
+		soldier.set("stagger", 0.0)
+		soldier.set("shield_health", 55.0)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(wall[0].call("formation_effect_active"), "formed wall with neighbors")
+	wall[1].global_position += Vector2(500, 0)
+	wall[2].global_position += Vector2(500, 0)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(not wall[0].call("formation_effect_active"), "broken formation loses effect")
+	check(is_equal_approx(float(wall[0].get("morale")), 92.0), "formation break morale shock")
+	var square: Array[Node2D] = [allies[10], allies[11], allies[12]]
+	battle._assign_formation(square, "hold", Vector2(-100, -300), Vector2.RIGHT, 2)
+	for soldier in square:
+		soldier.global_position = soldier.get("hold_position")
+		soldier.set("morale", 100.0)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(is_equal_approx(float(square[0].call("charge_resistance", Vector2.RIGHT)), 0.45), "formed spear square resists charge")
+	square[1].set("routing", true)
+	battle.formation_timer = 0.0
+	battle._update_formations(0.0)
+	check(is_equal_approx(float(square[0].call("charge_resistance", Vector2.RIGHT)), 1.0), "undersized square loses resistance")
 	var victim: Variant = enemies[0]
 	victim.take_damage(1000.0)
 	victim.take_damage(1000.0)
