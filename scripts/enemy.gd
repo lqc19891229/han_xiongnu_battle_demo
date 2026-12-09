@@ -151,7 +151,7 @@ func _attack(victim: Node2D, ranged: bool) -> void:
 		if troop_type == "cavalry":
 			var alignment := maxf(0.0, velocity.normalized().dot(global_position.direction_to(victim.global_position)))
 			damage *= 1.0 + 0.6 * clampf(velocity.length() / speed, 0.0, 1.0) * alignment
-		victim.call("take_damage", damage)
+		victim.call("receive_hit", damage, victim.global_position.direction_to(global_position), false)
 		attack_timer = weapon_interval * randf_range(0.9, 1.1)
 
 func take_damage(amount: float) -> void:
