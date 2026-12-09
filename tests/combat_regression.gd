@@ -1,0 +1,91 @@
+extends SceneTree
+
+const BATTLE = preload("res://scenes/battle.tscn")
+var failures := 0
+var checks := 0
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func check(condition: bool, message: String) -> void:
+	checks += 1
+	if not condition:
+		failures += 1
+		push_error("FAIL: " + message)
+
+func _run() -> void:
+	seed(12345)
+	var battle: Variant = BATTLE.instantiate()
+	root.add_child(battle)
+	battle.process_mode = Node.PROCESS_MODE_DISABLED
+	var player: Variant = battle.player
+	var units: Array[Node] = get_nodes_in_group("battle_units")
+	check(units.size() == 60, "60 initial units")
+	var enemies: Array[Node] = []
+	var allies: Array[Node2D] = []
+	for unit in units:
+		if unit.get("faction_id") == 1:
+			enemies.append(unit)
+		elif unit != player:
+			allies.append(unit as Node2D)
+	check(enemies.size() == 30 and allies.size() == 29, "team sizes")
+	if enemies.is_empty() or allies.is_empty():
+		quit(1)
+		return
+	for kind in range(5):
+		for count in [0, 1, 5, 15, 29]:
+			var slots: Array[Vector2] = battle._formation_slots(kind, count)
+			check(slots.size() == count, "slot count")
+			var seen := {}
+			var sum := Vector2.ZERO
+			for point in slots:
+				seen[point] = true
+				sum += point
+			check(seen.size() == count, "unique slots")
+			check(sum.length() < 0.01, "centered slots")
+	battle.formation_preview.clear()
+	battle._assign_formation(allies, "hold", Vector2(1390, 890), Vector2.RIGHT, 4)
+	var goals := {}
+	for ally in allies:
+		var goal: Vector2 = ally.get("hold_position")
+		goals[goal] = true
+		check(absf(goal.x) <= 1370.01 and absf(goal.y) <= 870.01, "edge slot within field")
+	check(goals.size() == allies.size(), "edge slots stay unique")
+	battle.selected_group = 2
+	battle._issue_order("harass")
+	for ally in allies:
+		if ally.get("troop_type") in ["archer", "crossbow"]:
+			check(ally.get("order") == "harass", "ranged group command")
+		else:
+			check(ally.get("order") == "hold", "other groups unchanged")
+	player.weapon_index = 1
+	player.guarding = true
+	player.aim_dir = Vector2.RIGHT
+	player.receive_hit(0.0, Vector2.RIGHT, false)
+	check(is_equal_approx(player.stamina, 100.0), "zero hit costs no stamina")
+	player.receive_hit(20.0, Vector2.RIGHT, false)
+	check(is_equal_approx(player.health, 95.0), "guard reduces damage")
+	check(is_equal_approx(player.stamina, 84.0), "guard stamina")
+	check(is_equal_approx(player.horse_health, 60.0), "guard protects mount")
+	player.guarding = false
+	player._toggle_mount()
+	check(not player.mounted and player.troop_type == "infantry", "dismount")
+	player._toggle_mount()
+	check(player.mounted and player.troop_type == "cavalry", "remount")
+	player.horse_health = 5.0
+	player.receive_hit(20.0, Vector2.LEFT, true)
+	check(not player.mounted and player.fall_timer > 0.0, "forced dismount")
+	check(is_equal_approx(player.health, 80.0), "mount overflow transferred")
+	var victim: Variant = enemies[0]
+	victim.take_damage(1000.0)
+	victim.take_damage(1000.0)
+	check(battle.dead[1] == 1, "death counted once")
+	for enemy in enemies:
+		if enemy.call("is_alive"):
+			enemy.set("routing", true)
+	battle._process(0.0)
+	check(battle.battle_finished, "all hostile units routed or dead ends battle")
+	check(battle.result_label.text.begins_with("VICTORY"), "victory result")
+	print("Combat regression: ", checks, " checks, ", failures, " failures")
+	battle.free()
+	quit(0 if failures == 0 else 1)
