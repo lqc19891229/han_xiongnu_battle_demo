@@ -26,6 +26,92 @@ func team_losses(team: int) -> int:
 var selected_group: int = 0
 var group_orders: Array[String] = ["Charge", "Charge", "Charge", "Charge"]
 var command_names: Array[String] = ["All", "Infantry", "Ranged", "Cavalry"]
+var formation_names: Array[String] = ["Line", "Shield wall", "Square", "Wedge", "Loose"]
+var group_formations: Array[int] = [0, 0, 0, 0]
+var formation_preview: Array[Vector2] = []
+var preview_timer: float = 0.0
+
+func _unit_group(unit: Node) -> int:
+	var kind: String = unit.get("troop_type")
+	if kind in ["infantry", "spearman"]:
+		return 1
+	if kind in ["archer", "crossbow"]:
+		return 2
+	return 3
+
+func _formation_slots(kind: int, count: int) -> Array[Vector2]:
+	var points: Array[Vector2] = []
+	if count <= 0:
+		return points
+	var spacing := 38.0
+	var columns := mini(count, 8)
+	match kind:
+		1:
+			spacing = 30.0
+			columns = mini(count, 10)
+		2:
+			columns = ceili(sqrt(float(count)))
+		4:
+			spacing = 65.0
+			columns = mini(count, 6)
+	if kind == 3:
+		var row := 0
+		while points.size() < count:
+			var row_count := mini(row + 1, count - points.size())
+			for col in range(row_count):
+				points.append(Vector2(-float(row) * 42.0, (float(col) - float(row_count - 1) * 0.5) * 42.0))
+			row += 1
+	else:
+		for i in range(count):
+			var row := floori(float(i) / float(columns))
+			var row_count := mini(columns, count - row * columns)
+			var col := i % columns
+			points.append(Vector2(-float(row) * spacing, (float(col) - float(row_count - 1) * 0.5) * spacing))
+	var center := Vector2.ZERO
+	for point in points:
+		center += point
+	center /= float(count)
+	for i in range(points.size()):
+		points[i] -= center
+	return points
+
+func _selected_units() -> Array[Node2D]:
+	var units: Array[Node2D] = []
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if unit != player and unit.get("faction_id") == 0 and unit.call("is_alive") and not unit.get("routing") and _matches_group(unit):
+			units.append(unit as Node2D)
+	return units
+
+func _set_formation(kind: int) -> void:
+	if selected_group == 0:
+		group_formations.fill(kind)
+	else:
+		group_formations[selected_group] = kind
+		group_formations[0] = -1
+	# Switching formation explicitly regroups at the current group center.
+	_issue_order("hold")
+
+func _formation_label() -> String:
+	var kind := group_formations[selected_group]
+	return "Mixed" if kind < 0 else formation_names[kind]
+
+func _assign_formation(units: Array[Node2D], order: String, center: Vector2, heading: Vector2, kind: int) -> void:
+	var slots := _formation_slots(kind, units.size())
+	var remaining := units.duplicate()
+	for local_slot in slots:
+		var offset := local_slot.rotated(heading.angle())
+		var goal := (center + offset).clamp(Vector2(-1370, -870), Vector2(1370, 870))
+		var best := 0
+		var best_distance := INF
+		for i in range(remaining.size()):
+			var distance := remaining[i].global_position.distance_squared_to(goal)
+			if distance < best_distance:
+				best = i
+				best_distance = distance
+		var unit: Node2D = remaining.pop_at(best)
+		unit.call("set_formation_order", order, goal, offset, heading, kind)
+		formation_preview.append(goal)
+
 
 func _ready() -> void:
 	_add_grass()
@@ -82,9 +168,40 @@ func _issue_order(order: String) -> void:
 	else:
 		group_orders[selected_group] = order.capitalize()
 		group_orders[0] = "Mixed"
-	for unit in get_tree().get_nodes_in_group("battle_units"):
-		if unit != player and unit.get("faction_id") == 0 and _matches_group(unit):
+	var units := _selected_units()
+	if units.is_empty():
+		return
+	if order not in ["follow", "move", "hold"]:
+		for unit in units:
 			unit.call("set_order", order, get_global_mouse_position())
+		formation_preview.clear()
+		queue_redraw()
+		return
+	var center := Vector2.ZERO
+	for unit in units:
+		center += unit.global_position
+	center /= float(units.size())
+	var heading := center.direction_to(get_global_mouse_position())
+	if heading.length_squared() < 0.01:
+		heading = Vector2.RIGHT
+	if order == "move":
+		center = get_global_mouse_position()
+	elif order == "follow":
+		center = player.global_position - player.move_dir * 150.0
+		heading = player.move_dir
+	formation_preview.clear()
+	if selected_group == 0 and group_formations[0] < 0:
+		for group in range(1, 4):
+			var subgroup: Array[Node2D] = []
+			for unit in units:
+				if _unit_group(unit) == group:
+					subgroup.append(unit)
+			var group_center := center + heading.orthogonal() * float(group - 2) * 420.0
+			_assign_formation(subgroup, order, group_center, heading, group_formations[group])
+	else:
+		_assign_formation(units, order, center, heading, group_formations[selected_group])
+	preview_timer = 2.5
+	queue_redraw()
 
 func _build_hud() -> void:
 	hud_layer = CanvasLayer.new()
@@ -96,7 +213,7 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
 
-	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(350, 145))
+	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(390, 165))
 	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nHan 30 vs Xiongnu 30", 17)
 
 	var player_panel := _make_panel(root, Vector2(18, 585), Vector2(300, 112))
@@ -106,7 +223,7 @@ func _build_hud() -> void:
 	weapon_label = _make_label(weapon_panel, "Composite Bow\nArrows: 40 / 40\nDraw: 0%", 16)
 
 	var help_panel := _make_panel(root, Vector2(330, 585), Vector2(625, 112))
-	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat", 14)
+	help_label = _make_label(help_panel, "WASD Move | Shift Gallop | Q Weapon | R Refill\nLMB Attack / Bow | RMB Guard (melee)\n1 All  2 Infantry  3 Ranged  4 Cavalry\nF1 Follow  F2 Move  F3 Hold  F4 Charge  F5 Harass  F6 Retreat\n5 Line  6 Wall  7 Square  8 Wedge  9 Loose", 13)
 
 	result_label = Label.new()
 	result_label.position = Vector2(290, 255)
@@ -164,6 +281,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_2: selected_group = 1
 			KEY_3: selected_group = 2
 			KEY_4: selected_group = 3
+			KEY_5: _set_formation(0)
+			KEY_6: _set_formation(1)
+			KEY_7: _set_formation(2)
+			KEY_8: _set_formation(3)
+			KEY_9: _set_formation(4)
 			KEY_F1: _issue_order("follow")
 			KEY_F2: _issue_order("move")
 			KEY_F3: _issue_order("hold")
@@ -174,6 +296,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		player.handle_battle_input(event)
 
 func _process(_delta: float) -> void:
+	if preview_timer > 0.0:
+		preview_timer -= _delta
+		if preview_timer <= 0.0:
+			formation_preview.clear()
+			queue_redraw()
 	if not is_instance_valid(player):
 		return
 	var allies := 0
@@ -192,6 +319,7 @@ func _process(_delta: float) -> void:
 			if unit.get("routing"):
 				xiongnu_routing += 1
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
+	top_label.text += "\nFormation: " + _formation_label()
 	player_label.text = "Mounted Warrior\nHealth: %d / 100\nStamina: %d / 100 | Speed: %d" % [roundi(player.health), roundi(player.stamina), roundi(player.horse_speed)]
 	player_label.text += "\n" + player.defense_status()
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
@@ -222,3 +350,6 @@ func _draw() -> void:
 		var x := float((i * 173) % 2200) - 1100.0
 		var y := float((i * 97) % 1400) - 700.0
 		draw_circle(Vector2(x, y), 8.0 + float(i % 4) * 2.0, Color(0.34, 0.36, 0.20, 0.25))
+
+	for point in formation_preview:
+		draw_arc(to_local(point), 12.0, 0.0, TAU, 18, Color("#b9e5bd"), 1.5)
