@@ -30,6 +30,85 @@ var formation_names: Array[String] = ["Line", "Shield wall", "Square", "Wedge", 
 var group_formations: Array[int] = [0, 0, 0, 0]
 var formation_preview: Array[Vector2] = []
 var preview_timer: float = 0.0
+var tactic_timer: float = 0.0
+var tactic_elapsed: float = 0.0
+var enemy_tactic: String = "Deploy"
+var enemy_phase: String = "probe"
+var enemy_phase_time: float = 0.0
+var reserve_released: bool = false
+
+func _update_enemy_tactics(delta: float) -> void:
+	tactic_elapsed += delta
+	enemy_phase_time += delta
+	tactic_timer -= delta
+	if tactic_timer > 0.0:
+		return
+	tactic_timer = 0.8
+	var han: Array[Node2D] = []
+	var xiongnu: Array[Node2D] = []
+	var han_center := Vector2.ZERO
+	var enemy_center := Vector2.ZERO
+	var morale_total := 0.0
+	for unit in get_tree().get_nodes_in_group("battle_units"):
+		if not unit.call("is_alive") or unit.get("routing"):
+			continue
+		var soldier := unit as Node2D
+		if unit.get("faction_id") == 0:
+			han.append(soldier)
+			han_center += soldier.global_position
+		else:
+			xiongnu.append(soldier)
+			enemy_center += soldier.global_position
+			morale_total += float(unit.get("morale"))
+	if han.is_empty() or xiongnu.is_empty():
+		return
+	han_center /= float(han.size())
+	enemy_center /= float(xiongnu.size())
+	var average_morale := morale_total / float(xiongnu.size())
+	var advance := enemy_center.direction_to(han_center)
+	if advance.length_squared() < 0.01:
+		advance = Vector2.LEFT
+	var side := advance.orthogonal()
+	var next_phase := enemy_phase
+	if average_morale < 35.0 or (xiongnu.size() <= 10 and han.size() > xiongnu.size() * 1.5):
+		next_phase = "regroup"
+	elif enemy_phase == "regroup":
+		if average_morale >= 48.0 and enemy_phase_time >= 5.0:
+			next_phase = "assault"
+		elif enemy_phase_time >= 12.0:
+			next_phase = "assault"
+	elif enemy_phase == "probe" and (tactic_elapsed >= 14.0 or han.size() <= 24 or enemy_center.distance_to(han_center) < 240.0):
+		next_phase = "assault"
+	if next_phase != enemy_phase:
+		enemy_phase = next_phase
+		enemy_phase_time = 0.0
+	if enemy_phase == "assault" and (tactic_elapsed >= 25.0 or han.size() <= 20 or xiongnu.size() <= 20):
+		reserve_released = true
+	enemy_tactic = "Regroup" if enemy_phase == "regroup" else ("Harass / flank" if enemy_phase == "probe" else ("Full assault" if reserve_released else "Flank assault"))
+	# Fixed role IDs are assigned at spawn; surviving units retain roles.
+	for unit in xiongnu:
+		var role: String = unit.get("tactical_role")
+		var local_offset: Vector2 = unit.get("tactical_offset")
+		var goal := enemy_center
+		var mode := "attack"
+		if enemy_phase == "regroup":
+			goal = han_center - advance * 360.0 + side * local_offset.y
+			mode = "regroup"
+		elif role == "screen":
+			mode = "harass"
+			goal = han_center
+		elif role == "reserve" and not reserve_released:
+			goal = han_center - advance * 420.0 + side * local_offset.y
+			mode = "stage"
+		elif role in ["left", "right"] and enemy_phase == "probe":
+			var wing := -1.0 if role == "left" else 1.0
+			goal = han_center - advance * 110.0 + side * (wing * 300.0 + local_offset.y)
+			mode = "stage"
+		elif role in ["left", "right"]:
+			# Prefer vulnerable ranged targets; release individual cavalry once assault starts.
+			mode = "flank_attack"
+		unit.call("apply_tactic", mode, goal.clamp(Vector2(-1250, -760), Vector2(1250, 760)))
+
 
 func _unit_group(unit: Node) -> int:
 	var kind: String = unit.get("troop_type")
@@ -118,6 +197,7 @@ func _ready() -> void:
 	_spawn_player()
 	_spawn_enemies()
 	_build_hud()
+	_update_enemy_tactics(0.0)
 	queue_redraw()
 
 func _add_grass() -> void:
@@ -152,6 +232,9 @@ func _spawn_unit(team: int, kind: String, index: int, pos: Vector2) -> void:
 	unit.name = "Unit_%d_%02d" % [team, index]
 	unit.configure(team, kind, player, Vector2(-65.0 - floorf(float(index) / 8.0) * 35.0, float(index % 8) * 35.0 - 120.0))
 	unit.position = pos
+	if team == 1:
+		unit.tactical_role = "left" if index < 6 else ("right" if index < 12 else ("reserve" if index < 15 else "screen"))
+		unit.tactical_offset = Vector2(0.0, float(index % 6 - 2) * 34.0)
 	add_child(unit)
 
 func _matches_group(unit: Node) -> bool:
@@ -213,7 +296,7 @@ func _build_hud() -> void:
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hud_layer.add_child(root)
 
-	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(390, 165))
+	var top_panel := _make_panel(root, Vector2(18, 16), Vector2(390, 188))
 	top_label = _make_label(top_panel, "FRONTIER SKIRMISH\nHan 30 vs Xiongnu 30", 17)
 
 	var player_panel := _make_panel(root, Vector2(18, 560), Vector2(300, 137))
@@ -303,6 +386,8 @@ func _process(_delta: float) -> void:
 			queue_redraw()
 	if not is_instance_valid(player):
 		return
+	if not battle_finished and player.health > 0.0:
+		_update_enemy_tactics(_delta)
 	var allies := 0
 	var enemies := 0
 	var han_routing := 0
@@ -319,7 +404,7 @@ func _process(_delta: float) -> void:
 			if unit.get("routing"):
 				xiongnu_routing += 1
 	top_label.text = "FRONTIER SKIRMISH\nHan: %d / 30   Xiongnu: %d / 30\nRouting: %d / %d | Escaped: %d / %d\nGroup: %s | Order: %s" % [allies, enemies, han_routing, xiongnu_routing, escaped[0], escaped[1], command_names[selected_group], group_orders[selected_group]]
-	top_label.text += "\nFormation: " + _formation_label()
+	top_label.text += "\nFormation: " + _formation_label() + "\nEnemy: " + enemy_tactic
 	player_label.text = "%s\nHealth: %d / 100 | Horse: %d / %d\nStamina: %d / 100 | Speed: %d" % [player.mount_status(), roundi(player.health), roundi(player.horse_health), roundi(player.max_horse_health), roundi(player.stamina), roundi(player.horse_speed)]
 	player_label.text += "\n" + player.defense_status()
 	var draw_percent := roundi(clampf(player.charge_time / player.max_charge_time, 0.0, 1.0) * 100.0)
